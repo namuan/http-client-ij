@@ -30,10 +30,10 @@ Supported syntax is intentionally small:
 
 Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything. Header substitutions containing line breaks are rejected. Dynamic/system variables, JSONPath, per-request/script variables, relative URLs, external body files, scripting, and WebSocket/GraphQL/gRPC requests are not implemented. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
 
-Parser, variable-resolution, environment-loading, and transport tests include sequential Run All ordering, cancellation preventing later requests, preflight validation, and requests sent to an ephemeral local HTTP server. Proxy integration, custom IDE trust-store behavior, and binary response handling still need verification.
+Parser, variable-resolution, environment-loading, and transport tests include sequential Run All ordering, cancellation preventing later requests, preflight validation, local HTTP requests, and requests routed through an ephemeral test proxy. Requests use IntelliJ's configured proxy selector and IDE-managed credentials for HTTP Basic proxy challenges. Other proxy-authentication schemes, custom IDE trust-store behavior, and binary response handling are not implemented.
 
 The plugin does not use JetBrains' proprietary HTTP Client APIs or implementation code. It currently claims the `.http` and `.rest` extensions; if another plugin owns either extension, users may need to change the file association in IDE settings.
 
 ## License
 
-No license has been selected yet. All rights are reserved until a license is added.
+Licensed under the [MIT License](LICENSE).

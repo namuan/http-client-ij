@@ -8,7 +8,12 @@ import com.intellij.openapi.project.Project
 
 @Service(Service.Level.PROJECT)
 class HttpExecutionService(private val project: Project) : Disposable {
-    private val runner = HttpRequestRunner()
+    private val runner = HttpRequestRunner(
+        transport = HttpTransport(
+            ideProxySelector = IdeProxySelector(),
+            ideProxyAuthenticator = ideProxyAuthenticator()
+        )
+    )
     private val environmentLoader = HttpEnvironmentLoader()
 
     fun availableEnvironments(requestFilePath: String?, projectRoot: String?, resultHandler: (EnvironmentLookupResult) -> Unit) {

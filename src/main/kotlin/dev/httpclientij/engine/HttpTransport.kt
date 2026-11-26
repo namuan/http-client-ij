@@ -1,6 +1,7 @@
 package dev.httpclientij.engine
 
 import dev.httpclientij.core.HttpRequest
+import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -8,11 +9,19 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.net.ProxySelector
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-class HttpTransport {
+class HttpTransport(
+    ideProxySelector: ProxySelector? = null,
+    ideProxyAuthenticator: Authenticator? = null
+) {
     private val client = OkHttpClient.Builder()
+        .apply {
+            ideProxySelector?.let { proxySelector(it) }
+            ideProxyAuthenticator?.let { proxyAuthenticator(it) }
+        }
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)
