@@ -1,0 +1,19 @@
+package dev.httpclientij.core
+
+data class HttpHeader(val name: String, val value: String)
+
+data class HttpRequest(
+    val name: String?,
+    val method: String,
+    val url: String,
+    val httpVersion: String?,
+    val headers: List<HttpHeader>,
+    val body: String?,
+    val sourceStart: Int,
+    val sourceEnd: Int
+)
+
+sealed interface RequestParseResult {
+    data class Success(val request: HttpRequest) : RequestParseResult
+    data class Failure(val message: String, val offset: Int) : RequestParseResult
+}

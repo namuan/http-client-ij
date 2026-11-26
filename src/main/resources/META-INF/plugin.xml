@@ -1,0 +1,29 @@
+<idea-plugin>
+    <id>dev.httpclientij</id>
+    <name>Open HTTP Client</name>
+    <vendor>Open HTTP Client contributors</vendor>
+    <description>Open-source HTTP request file support for IntelliJ IDEA Community Edition.</description>
+    <depends>com.intellij.modules.platform</depends>
+    <extensions defaultExtensionNs="com.intellij">
+        <language id="Http" implementationClass="dev.httpclientij.language.HttpLanguage" />
+        <fileType name="HTTP Request" language="Http" extensions="http;rest" implementationClass="dev.httpclientij.language.HttpFileType" />
+        <lang.parserDefinition language="Http" implementationClass="dev.httpclientij.language.HttpParserDefinition" />
+        <codeInsight.lineMarkerProvider language="Http" implementationClass="dev.httpclientij.language.HttpRunLineMarkerProvider" />
+        <annotator language="Http" implementationClass="dev.httpclientij.language.HttpRequestAnnotator" />
+        <toolWindow id="HTTP Client" anchor="bottom" factoryClass="dev.httpclientij.ui.HttpResponseToolWindowFactory" />
+    </extensions>
+    <actions>
+        <action id="dev.httpclientij.RunHttpRequest" class="dev.httpclientij.action.RunHttpRequestAction" text="Run HTTP Request Under Caret" description="Run the HTTP request at the editor caret">
+            <add-to-group group-id="ToolsMenu" anchor="last" />
+        </action>
+        <action id="dev.httpclientij.RunAllHttpRequests" class="dev.httpclientij.action.RunAllHttpRequestsAction" text="Run All HTTP Requests in File" description="Validate and run all HTTP requests in the active editor">
+            <add-to-group group-id="ToolsMenu" anchor="last" />
+        </action>
+        <action id="dev.httpclientij.SelectHttpEnvironment" class="dev.httpclientij.action.SelectHttpEnvironmentAction" text="Select HTTP Environment" description="Change the remembered HTTP environment for the active file">
+            <add-to-group group-id="ToolsMenu" anchor="last" />
+        </action>
+        <action id="dev.httpclientij.CancelHttpRequest" class="dev.httpclientij.action.CancelHttpRequestAction" text="Cancel HTTP Request" description="Cancel the active HTTP request">
+            <add-to-group group-id="ToolsMenu" anchor="last" />
+        </action>
+    </actions>
+</idea-plugin>
