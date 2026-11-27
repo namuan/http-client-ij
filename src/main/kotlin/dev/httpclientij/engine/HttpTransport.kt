@@ -45,41 +45,68 @@ class HttpTransport(
         return requestClient.newCall(builder.method(request.method, body).build())
     }
 
-    fun formatRequest(request: HttpRequest): String = buildString {
+    fun requestSnapshot(request: HttpRequest): HttpHistoryRequest {
+        val body = request.body?.takeIf(String::isNotEmpty)
+        return HttpHistoryRequest(
+            name = request.name,
+            method = request.method,
+            url = request.url,
+            httpVersion = request.httpVersion,
+            headers = request.headers.map { HttpHistoryHeader(it.name, redactHeader(it.name, it.value)) },
+            bodyPreview = body?.take(REQUEST_BODY_PREVIEW_LIMIT),
+            bodyTruncated = body != null && body.length > REQUEST_BODY_PREVIEW_LIMIT
+        )
+    }
+
+    fun formatRequest(request: HttpRequest): String = formatRequest(requestSnapshot(request))
+
+    fun formatRequest(request: HttpHistoryRequest): String = buildString {
         append("REQUEST\n------\n")
         append(request.method).append(' ').append(request.url)
         request.httpVersion?.let { append(' ').append(it) }
         append('\n')
-        request.headers.forEach { header ->
-            val value = if (isSensitiveHeader(header.name)) "[REDACTED]" else header.value
-            append(header.name).append(": ").append(value).append('\n')
-        }
-        request.body?.takeIf(String::isNotEmpty)?.let { body ->
-            append('\n').append(body.take(REQUEST_BODY_PREVIEW_LIMIT))
-            if (body.length > REQUEST_BODY_PREVIEW_LIMIT) {
+        request.headers.forEach { append(it.name).append(": ").append(it.value).append('\n') }
+        request.bodyPreview?.let {
+            append('\n').append(it)
+            if (request.bodyTruncated) {
                 append("\n\n[Request body preview limited to ").append(REQUEST_BODY_PREVIEW_LIMIT).append(" characters]")
             }
         }
     }
 
-    fun formatResponse(response: Response, elapsedMillis: Long): String {
+    fun responseSnapshot(response: Response, elapsedMillis: Long): HttpHistoryResponse {
         val source = response.body?.source()
-        val preview = if (source == null) "" else {
+        val preview: String
+        val truncated: Boolean
+        if (source == null) {
+            preview = ""
+            truncated = false
+        } else {
             source.request(PREVIEW_LIMIT + 1L)
-            source.buffer.clone().readUtf8(minOf(source.buffer.size, PREVIEW_LIMIT.toLong()))
+            preview = source.buffer.clone().readUtf8(minOf(source.buffer.size, PREVIEW_LIMIT.toLong()))
+            truncated = source.buffer.size > PREVIEW_LIMIT
         }
-        return buildString {
-            append("RESPONSE\n------\n")
-            append("HTTP ").append(response.code).append(' ').append(response.message)
-            append(" · ").append(elapsedMillis).append(" ms\n")
-            for (index in 0 until response.headers.size) {
-                append(response.headers.name(index)).append(": ")
-                    .append(response.headers.value(index)).append('\n')
-            }
-            append('\n').append(preview)
-            if (source?.buffer?.size?.let { it > PREVIEW_LIMIT } == true) {
-                append("\n\n[Preview limited to ").append(PREVIEW_LIMIT).append(" bytes]")
-            }
+        return HttpHistoryResponse(
+            statusCode = response.code,
+            statusMessage = response.message,
+            elapsedMillis = elapsedMillis,
+            headers = response.headers.map { HttpHistoryHeader(it.first, redactHeader(it.first, it.second)) },
+            bodyPreview = preview,
+            bodyTruncated = truncated
+        )
+    }
+
+    fun formatResponse(response: Response, elapsedMillis: Long): String =
+        formatResponse(responseSnapshot(response, elapsedMillis))
+
+    fun formatResponse(response: HttpHistoryResponse): String = buildString {
+        append("RESPONSE\n------\n")
+        append("HTTP ").append(response.statusCode).append(' ').append(response.statusMessage)
+        append(" · ").append(response.elapsedMillis).append(" ms\n")
+        response.headers.forEach { append(it.name).append(": ").append(it.value).append('\n') }
+        append('\n').append(response.bodyPreview)
+        if (response.bodyTruncated) {
+            append("\n\n[Preview limited to ").append(PREVIEW_LIMIT).append(" bytes]")
         }
     }
 
@@ -88,9 +115,9 @@ class HttpTransport(
         client.connectionPool.evictAll()
     }
 
-    private fun isSensitiveHeader(name: String): Boolean {
+    private fun redactHeader(name: String, value: String): String {
         val normalized = name.lowercase(Locale.ROOT)
-        return sensitiveHeaderMarkers.any(normalized::contains)
+        return if (sensitiveHeaderMarkers.any(normalized::contains)) "[REDACTED]" else value
     }
 
     private companion object {

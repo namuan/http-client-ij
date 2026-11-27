@@ -4,15 +4,20 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
+import java.nio.file.Path
 
 @Service(Service.Level.PROJECT)
 class HttpExecutionService(private val project: Project) : Disposable {
+    private val logger = Logger.getInstance(HttpExecutionService::class.java)
+    private val historyStore = project.basePath?.let { HttpRequestHistoryStore(Path.of(it)) }
     private val runner = HttpRequestRunner(
         transport = HttpTransport(
             ideProxySelector = IdeProxySelector(),
             ideProxyAuthenticator = ideProxyAuthenticator()
-        )
+        ),
+        historyRecorder = ::saveHistory
     )
     private val environmentLoader = HttpEnvironmentLoader()
 
@@ -56,6 +61,12 @@ class HttpExecutionService(private val project: Project) : Disposable {
 
     override fun dispose() {
         runner.dispose()
+    }
+
+    private fun saveHistory(record: HttpHistoryRecord) {
+        val store = historyStore ?: return
+        runCatching { store.save(record) }
+            .onFailure { logger.warn("Unable to save HTTP request history.", it) }
     }
 
     private fun publish(action: () -> Unit) {

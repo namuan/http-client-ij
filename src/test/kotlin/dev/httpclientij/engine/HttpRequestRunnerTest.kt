@@ -18,6 +18,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 
 class HttpRequestRunnerTest {
     @TempDir
@@ -51,6 +52,38 @@ class HttpRequestRunnerTest {
             val secondRequest = result.indexOf("GET http://127.0.0.1:${server.address.port}/second")
             assertTrue(firstRequest < firstResponse)
             assertTrue(firstResponse < secondRequest)
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun recordsStructuredRequestAndResponseHistory() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.responseHeaders.add("Set-Cookie", "session=private-cookie")
+            val body = "saved".toByteArray()
+            exchange.sendResponseHeaders(201, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val history = mutableListOf<HttpHistoryRecord>()
+        val runner = HttpRequestRunner(historyRecorder = { history.add(it) })
+        try {
+            val source = "POST http://127.0.0.1:${server.address.port}/history\nAuthorization: Bearer private-token\nContent-Type: text/plain\n\nrequest body"
+            val result = runner.executeAt(source, 0) {}
+
+            assertContains(result, "RESPONSE\n------\nHTTP 201")
+            val record = history.single()
+            assertEquals("POST", record.request.method)
+            assertEquals("request body", record.request.bodyPreview)
+            assertEquals("[REDACTED]", record.request.headers.first { it.name == "Authorization" }.value)
+            assertEquals(201, record.response?.statusCode)
+            assertEquals("saved", record.response?.bodyPreview)
+            assertEquals("[REDACTED]", record.response?.headers?.first { it.name.equals("Set-Cookie", true) }?.value)
+            assertFalse(result.contains("private-token"))
+            assertFalse(result.contains("private-cookie"))
         } finally {
             runner.dispose()
             server.stop(0)

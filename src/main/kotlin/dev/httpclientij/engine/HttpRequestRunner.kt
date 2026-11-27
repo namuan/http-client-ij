@@ -8,13 +8,15 @@ import dev.httpclientij.core.RequestParseResult
 import dev.httpclientij.core.VariableResolutionResult
 import okhttp3.Call
 import java.io.InterruptedIOException
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class HttpRequestRunner(
     private val transport: HttpTransport = HttpTransport(),
-    private val environmentLoader: HttpEnvironmentLoader = HttpEnvironmentLoader()
+    private val environmentLoader: HttpEnvironmentLoader = HttpEnvironmentLoader(),
+    private val historyRecorder: (HttpHistoryRecord) -> Unit = {}
 ) {
     private val activeSession = AtomicReference<Session?>()
 
@@ -137,9 +139,12 @@ class HttpRequestRunner(
                 progressHandler(output.toString())
                 return output.toString()
             }
-            val requestDetails = transport.formatRequest(request)
+            val requestSnapshot = transport.requestSnapshot(request)
+            val requestDetails = transport.formatRequest(requestSnapshot)
             val call = runCatching { transport.newCall(request) }.getOrElse { failure ->
-                val result = formatExchange(requestDetails, "RESPONSE\n------\nCannot prepare request: ${failure.javaClass.simpleName}")
+                val message = "Cannot prepare request: ${failure.javaClass.simpleName}"
+                recordHistory(requestSnapshot, null, message)
+                val result = formatExchange(requestDetails, "RESPONSE\n------\n$message")
                 appendResult(output, index, requests.size, request.name, result)
                 progressHandler(output.toString())
                 return output.toString()
@@ -147,19 +152,27 @@ class HttpRequestRunner(
             session.activeCall.set(call)
             if (session.cancelled.get()) call.cancel()
             val started = System.nanoTime()
-            val responseDetails = try {
-                call.execute().use { response ->
-                    transport.formatResponse(response, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+            var failureMessage: String? = null
+            val response = try {
+                call.execute().use { result ->
+                    val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                    transport.responseSnapshot(result, elapsedMillis).also {
+                        recordHistory(requestSnapshot, it, null)
+                    }
                 }
             } catch (failure: Exception) {
-                if (call.isCanceled() || failure is InterruptedIOException) {
-                    "RESPONSE\n------\nRequest cancelled."
+                failureMessage = if (call.isCanceled() || failure is InterruptedIOException) {
+                    "Request cancelled."
                 } else {
-                    "RESPONSE\n------\nRequest failed: ${failure.javaClass.simpleName}"
+                    "Request failed: ${failure.javaClass.simpleName}"
                 }
+                recordHistory(requestSnapshot, null, failureMessage)
+                null
             } finally {
                 session.activeCall.compareAndSet(call, null)
             }
+            val responseDetails = response?.let(transport::formatResponse)
+                ?: "RESPONSE\n------\n${failureMessage.orEmpty()}"
             val result = formatExchange(requestDetails, responseDetails)
             val withinOutputLimit = appendResult(output, index, requests.size, request.name, result)
             progressHandler(output.toString())
@@ -174,6 +187,21 @@ class HttpRequestRunner(
             }
         }
         return output.toString()
+    }
+
+    private fun recordHistory(
+        request: HttpHistoryRequest,
+        response: HttpHistoryResponse?,
+        error: String?
+    ) {
+        historyRecorder(
+            HttpHistoryRecord(
+                recordedAt = Instant.now().toString(),
+                request = request,
+                response = response,
+                error = error
+            )
+        )
     }
 
     private fun formatExchange(requestDetails: String, responseDetails: String): String =
