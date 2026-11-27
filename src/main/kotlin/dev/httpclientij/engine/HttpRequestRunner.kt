@@ -139,7 +139,7 @@ class HttpRequestRunner(
             }
             val requestDetails = transport.formatRequest(request)
             val call = runCatching { transport.newCall(request) }.getOrElse { failure ->
-                val result = formatExchange(requestDetails, "RESPONSE\nCannot prepare request: ${failure.javaClass.simpleName}")
+                val result = formatExchange(requestDetails, "RESPONSE\n------\nCannot prepare request: ${failure.javaClass.simpleName}")
                 appendResult(output, index, requests.size, request.name, result)
                 progressHandler(output.toString())
                 return output.toString()
@@ -153,9 +153,9 @@ class HttpRequestRunner(
                 }
             } catch (failure: Exception) {
                 if (call.isCanceled() || failure is InterruptedIOException) {
-                    "RESPONSE\nRequest cancelled."
+                    "RESPONSE\n------\nRequest cancelled."
                 } else {
-                    "RESPONSE\nRequest failed: ${failure.javaClass.simpleName}"
+                    "RESPONSE\n------\nRequest failed: ${failure.javaClass.simpleName}"
                 }
             } finally {
                 session.activeCall.compareAndSet(call, null)
@@ -169,7 +169,7 @@ class HttpRequestRunner(
                 progressHandler(output.toString())
                 return output.toString()
             }
-            if (responseDetails.startsWith("RESPONSE\nRequest failed:")) {
+            if (responseDetails.startsWith("RESPONSE\n------\nRequest failed:")) {
                 return output.toString()
             }
         }

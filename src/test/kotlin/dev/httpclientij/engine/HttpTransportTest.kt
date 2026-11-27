@@ -110,7 +110,7 @@ class HttpTransportTest {
             )
             val result = transport.formatRequest(request)
 
-            assertContains(result, "POST http://example.invalid/detail-check")
+            assertContains(result, "REQUEST\n------\nPOST http://example.invalid/detail-check")
             assertContains(result, "Authorization: [REDACTED]")
             assertContains(result, "X-Trace: visible")
             assertContains(result, "request body")
@@ -144,7 +144,7 @@ class HttpTransportTest {
             assertEquals("POST", receivedMethod)
             assertEquals("spike", receivedHeader)
             assertEquals("hello\n", receivedBody)
-            assertContains(result, "HTTP 201")
+            assertContains(result, "RESPONSE\n------\nHTTP 201")
             assertContains(result, "echo:hello\n")
         } finally {
             transport.dispose()

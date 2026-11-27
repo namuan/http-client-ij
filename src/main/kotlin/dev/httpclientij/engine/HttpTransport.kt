@@ -46,7 +46,7 @@ class HttpTransport(
     }
 
     fun formatRequest(request: HttpRequest): String = buildString {
-        append("REQUEST\n")
+        append("REQUEST\n------\n")
         append(request.method).append(' ').append(request.url)
         request.httpVersion?.let { append(' ').append(it) }
         append('\n')
@@ -69,7 +69,7 @@ class HttpTransport(
             source.buffer.clone().readUtf8(minOf(source.buffer.size, PREVIEW_LIMIT.toLong()))
         }
         return buildString {
-            append("RESPONSE\n")
+            append("RESPONSE\n------\n")
             append("HTTP ").append(response.code).append(' ').append(response.message)
             append(" · ").append(elapsedMillis).append(" ms\n")
             for (index in 0 until response.headers.size) {
