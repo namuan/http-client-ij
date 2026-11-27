@@ -45,6 +45,23 @@ class HttpTransport(
         return requestClient.newCall(builder.method(request.method, body).build())
     }
 
+    fun formatRequest(request: HttpRequest): String = buildString {
+        append("REQUEST\n")
+        append(request.method).append(' ').append(request.url)
+        request.httpVersion?.let { append(' ').append(it) }
+        append('\n')
+        request.headers.forEach { header ->
+            val value = if (isSensitiveHeader(header.name)) "[REDACTED]" else header.value
+            append(header.name).append(": ").append(value).append('\n')
+        }
+        request.body?.takeIf(String::isNotEmpty)?.let { body ->
+            append('\n').append(body.take(REQUEST_BODY_PREVIEW_LIMIT))
+            if (body.length > REQUEST_BODY_PREVIEW_LIMIT) {
+                append("\n\n[Request body preview limited to ").append(REQUEST_BODY_PREVIEW_LIMIT).append(" characters]")
+            }
+        }
+    }
+
     fun formatResponse(response: Response, elapsedMillis: Long): String {
         val source = response.body?.source()
         val preview = if (source == null) "" else {
@@ -52,6 +69,7 @@ class HttpTransport(
             source.buffer.clone().readUtf8(minOf(source.buffer.size, PREVIEW_LIMIT.toLong()))
         }
         return buildString {
+            append("RESPONSE\n")
             append("HTTP ").append(response.code).append(' ').append(response.message)
             append(" · ").append(elapsedMillis).append(" ms\n")
             for (index in 0 until response.headers.size) {
@@ -70,8 +88,15 @@ class HttpTransport(
         client.connectionPool.evictAll()
     }
 
+    private fun isSensitiveHeader(name: String): Boolean {
+        val normalized = name.lowercase(Locale.ROOT)
+        return sensitiveHeaderMarkers.any(normalized::contains)
+    }
+
     private companion object {
         const val PREVIEW_LIMIT = 4096
+        const val REQUEST_BODY_PREVIEW_LIMIT = 4096
+        val sensitiveHeaderMarkers = listOf("authorization", "cookie", "token", "secret", "password", "api-key", "api_key", "apikey", "credential")
         val methodsRequiringBody = setOf("POST", "PUT", "PATCH", "PROPPATCH", "REPORT")
     }
 }

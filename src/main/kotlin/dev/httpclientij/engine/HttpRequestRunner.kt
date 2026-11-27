@@ -137,27 +137,30 @@ class HttpRequestRunner(
                 progressHandler(output.toString())
                 return output.toString()
             }
+            val requestDetails = transport.formatRequest(request)
             val call = runCatching { transport.newCall(request) }.getOrElse { failure ->
-                appendResult(output, index, requests.size, request.name, "Cannot prepare request: ${failure.javaClass.simpleName}")
+                val result = formatExchange(requestDetails, "RESPONSE\nCannot prepare request: ${failure.javaClass.simpleName}")
+                appendResult(output, index, requests.size, request.name, result)
                 progressHandler(output.toString())
                 return output.toString()
             }
             session.activeCall.set(call)
             if (session.cancelled.get()) call.cancel()
             val started = System.nanoTime()
-            val result = try {
+            val responseDetails = try {
                 call.execute().use { response ->
                     transport.formatResponse(response, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
                 }
             } catch (failure: Exception) {
                 if (call.isCanceled() || failure is InterruptedIOException) {
-                    "Request cancelled."
+                    "RESPONSE\nRequest cancelled."
                 } else {
-                    "Request failed: ${failure.javaClass.simpleName}"
+                    "RESPONSE\nRequest failed: ${failure.javaClass.simpleName}"
                 }
             } finally {
                 session.activeCall.compareAndSet(call, null)
             }
+            val result = formatExchange(requestDetails, responseDetails)
             val withinOutputLimit = appendResult(output, index, requests.size, request.name, result)
             progressHandler(output.toString())
             if (!withinOutputLimit) return output.toString()
@@ -166,12 +169,15 @@ class HttpRequestRunner(
                 progressHandler(output.toString())
                 return output.toString()
             }
-            if (result.startsWith("Cannot prepare request") || result.startsWith("Request failed:")) {
+            if (responseDetails.startsWith("RESPONSE\nRequest failed:")) {
                 return output.toString()
             }
         }
         return output.toString()
     }
+
+    private fun formatExchange(requestDetails: String, responseDetails: String): String =
+        "$requestDetails\n\n$responseDetails"
 
     private fun appendResult(output: StringBuilder, index: Int, total: Int, name: String?, result: String): Boolean {
         val label = buildString {

@@ -20,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 
 class HttpTransportTest {
@@ -97,6 +98,25 @@ class HttpTransportTest {
             transport.dispose()
             serverSocket.close()
             executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun formatsRequestDetailsAndRedactsCredentialHeaders() {
+        val transport = HttpTransport()
+        try {
+            val request = parseRequest(
+                "POST http://example.invalid/detail-check\nAuthorization: Bearer private-token\nX-Trace: visible\n\nrequest body"
+            )
+            val result = transport.formatRequest(request)
+
+            assertContains(result, "POST http://example.invalid/detail-check")
+            assertContains(result, "Authorization: [REDACTED]")
+            assertContains(result, "X-Trace: visible")
+            assertContains(result, "request body")
+            assertFalse(result.contains("private-token"))
+        } finally {
+            transport.dispose()
         }
     }
 

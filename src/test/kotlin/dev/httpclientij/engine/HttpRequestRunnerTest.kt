@@ -45,6 +45,11 @@ class HttpRequestRunnerTest {
             assertContains(result, "HTTP 200")
             assertContains(result, "/first")
             assertContains(result, "/second")
+            val firstRequest = result.indexOf("GET http://127.0.0.1:${server.address.port}/first")
+            val firstResponse = result.indexOf("RESPONSE\nHTTP 200")
+            val secondRequest = result.indexOf("GET http://127.0.0.1:${server.address.port}/second")
+            assertTrue(firstRequest < firstResponse)
+            assertTrue(firstResponse < secondRequest)
         } finally {
             runner.dispose()
             server.stop(0)
