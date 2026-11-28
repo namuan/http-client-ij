@@ -93,6 +93,7 @@ object HttpRequestParser {
                 httpVersion = version.ifEmpty { null },
                 headers = headers,
                 body = body,
+                bodyStartOffset = bodyStart,
                 sourceStart = segment.rangeStart,
                 sourceEnd = segment.rangeEnd
             )

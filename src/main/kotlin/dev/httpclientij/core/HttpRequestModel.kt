@@ -9,6 +9,7 @@ data class HttpRequest(
     val httpVersion: String?,
     val headers: List<HttpHeader>,
     val body: String?,
+    val bodyStartOffset: Int?,
     val sourceStart: Int,
     val sourceEnd: Int
 )

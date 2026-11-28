@@ -8,6 +8,8 @@
         <language id="Http" implementationClass="dev.httpclientij.language.HttpLanguage" />
         <fileType name="HTTP Request" language="Http" extensions="http;rest" implementationClass="dev.httpclientij.language.HttpFileType" />
         <lang.parserDefinition language="Http" implementationClass="dev.httpclientij.language.HttpParserDefinition" />
+        <lang.formatter language="Http" implementationClass="dev.httpclientij.language.HttpFormattingModelBuilder" />
+        <postFormatProcessor implementation="dev.httpclientij.language.HttpBodyPostFormatProcessor" />
         <codeInsight.lineMarkerProvider language="Http" implementationClass="dev.httpclientij.language.HttpRunLineMarkerProvider" />
         <annotator language="Http" implementationClass="dev.httpclientij.language.HttpRequestAnnotator" />
         <annotator language="Http" implementationClass="dev.httpclientij.language.HttpSyntaxAnnotator" />
@@ -20,6 +22,10 @@
         </action>
         <action id="dev.httpclientij.RunAllHttpRequests" class="dev.httpclientij.action.RunAllHttpRequestsAction" text="Run All HTTP Requests in File" description="Validate and run all HTTP requests in the active editor">
             <add-to-group group-id="ToolsMenu" anchor="last" />
+        </action>
+        <action id="dev.httpclientij.FormatHttpRequestBody" class="dev.httpclientij.action.FormatHttpRequestBodyAction" text="Format HTTP Request Body" description="Format a request body according to its Content-Type">
+            <add-to-group group-id="ToolsMenu" anchor="last" />
+            <add-to-group group-id="EditorPopupMenu" anchor="last" />
         </action>
         <action id="dev.httpclientij.SelectHttpEnvironment" class="dev.httpclientij.action.SelectHttpEnvironmentAction" text="Select HTTP Environment" description="Change the remembered HTTP environment for the active file">
             <add-to-group group-id="ToolsMenu" anchor="last" />
