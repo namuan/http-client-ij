@@ -32,8 +32,24 @@ object HttpRequestParser {
 
     private fun parseSegment(source: String, segment: Segment): RequestParseResult {
         val lines = lines(source, segment.contentStart, segment.rangeEnd)
+        val assertions = mutableListOf<HttpResponseAssertion>()
+        fun collectAssertion(line: SourceLine): RequestParseResult.Failure? {
+            val expression = HttpResponseAssertionParser.expressionFromComment(line.text) ?: return null
+            return when (val parsed = HttpResponseAssertionParser.parse(expression)) {
+                is HttpResponseAssertionParseResult.Failure -> RequestParseResult.Failure(parsed.message, line.start)
+                is HttpResponseAssertionParseResult.Success -> {
+                    assertions += parsed.assertion
+                    null
+                }
+            }
+        }
         var requestLineIndex = 0
-        while (requestLineIndex < lines.size && isIgnorable(lines[requestLineIndex].text)) requestLineIndex++
+        while (requestLineIndex < lines.size) {
+            val line = lines[requestLineIndex]
+            collectAssertion(line)?.let { return it }
+            if (!isIgnorable(line.text)) break
+            requestLineIndex++
+        }
         if (requestLineIndex == lines.size) {
             return RequestParseResult.Failure("No HTTP request in this section.", segment.rangeStart)
         }
@@ -68,6 +84,7 @@ object HttpRequestParser {
                 break
             }
             if (isComment(line.text)) {
+                collectAssertion(line)?.let { return it }
                 index++
                 continue
             }
@@ -95,7 +112,8 @@ object HttpRequestParser {
                 body = body,
                 bodyStartOffset = bodyStart,
                 sourceStart = segment.rangeStart,
-                sourceEnd = segment.rangeEnd
+                sourceEnd = segment.rangeEnd,
+                assertions = assertions
             )
         )
     }

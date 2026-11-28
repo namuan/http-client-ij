@@ -2,6 +2,10 @@ package dev.httpclientij.engine
 
 import dev.httpclientij.core.FileVariableParseResult
 import dev.httpclientij.core.HttpRequest
+import dev.httpclientij.core.HttpResponseAssertion
+import dev.httpclientij.core.HttpResponseAssertionData
+import dev.httpclientij.core.HttpResponseAssertionEvaluator
+import dev.httpclientij.core.HttpResponseAssertionResult
 import dev.httpclientij.core.HttpRequestParser
 import dev.httpclientij.core.HttpVariableResolver
 import dev.httpclientij.core.HttpResponseReferencesResult
@@ -29,7 +33,7 @@ class HttpRequestRunner(
         withSession { session ->
             when (val plan = planRequests(requests, emptyMap(), emptyMap())) {
                 is RequestPlanResult.Failure -> plan.message
-                is RequestPlanResult.Success -> executeRequests(session, requests, emptyMap(), emptyMap(), plan.plan, progressHandler)
+                is RequestPlanResult.Success -> executeRequests(session, requests, emptyMap(), emptyMap(), plan.plan, progressHandler, true)
             }
         }
 
@@ -73,7 +77,8 @@ class HttpRequestRunner(
                                             emptyMap(),
                                             emptyMap(),
                                             plan.plan,
-                                            progressHandler
+                                            progressHandler,
+                                            false
                                         )
                                     }
                                 }
@@ -113,7 +118,7 @@ class HttpRequestRunner(
         val requests = results.filterIsInstance<RequestParseResult.Success>().map { it.request }
         when (val plan = planRequests(requests, environmentValues, fileValues)) {
             is RequestPlanResult.Failure -> plan.message
-            is RequestPlanResult.Success -> executeRequests(session, requests, environmentValues, fileValues, plan.plan, progressHandler)
+            is RequestPlanResult.Success -> executeRequests(session, requests, environmentValues, fileValues, plan.plan, progressHandler, true)
         }
     }
 
@@ -214,38 +219,62 @@ class HttpRequestRunner(
         environmentVariables: Map<String, String>,
         fileVariables: Map<String, String>,
         plan: RequestPlan,
-        progressHandler: (String) -> Unit
+        progressHandler: (String) -> Unit,
+        includeAssertionSummary: Boolean
     ): String {
         val output = StringBuilder()
         val responseDataByName = mutableMapOf<String, HttpResponseVariableData>()
+        val assertionSummary = mutableListOf<AssertionSummaryEntry>()
+        fun finish(): String {
+            if (includeAssertionSummary && assertionSummary.isNotEmpty()) {
+                val passed = assertionSummary.count { it.result.passed }
+                val failed = assertionSummary.size - passed
+                output.append("\nASSERTION SUMMARY\n-----------------\n")
+                output.append("$passed passed, $failed failed\n")
+                assertionSummary.filterNot { it.result.passed }.forEach { entry ->
+                    output.append("Request ").append(entry.index + 1)
+                    entry.requestName?.let { output.append(" — ").append(it) }
+                    output.append(" — ").append(entry.result.expression)
+                    entry.result.detail?.let { output.append(" — ").append(it) }
+                    output.append('\n')
+                }
+            }
+            return output.toString()
+        }
         if (requests.isEmpty()) return "No HTTP requests to run."
         for ((index, request) in requests.withIndex()) {
             if (session.cancelled.get()) {
                 appendCancellation(output)
                 progressHandler(output.toString())
-                return output.toString()
+                return finish()
             }
             val references = plan.referencesByIndex[index]
             val resolvedResponseValues = linkedMapOf<String, String>()
             for (reference in references) {
                 val data = responseDataByName[reference.requestName]
-                    ?: return appendPreparationFailure(
-                        output,
-                        index,
-                        requests.size,
-                        request,
-                        "Response from '${reference.requestName}' is unavailable; the dependent request was not sent.",
-                        progressHandler
-                    )
+                    ?: run {
+                        appendPreparationFailure(
+                            output,
+                            index,
+                            requests.size,
+                            request,
+                            "Response from '${reference.requestName}' is unavailable; the dependent request was not sent.",
+                            progressHandler
+                        )
+                        return finish()
+                    }
                 when (val value = HttpResponseVariableResolver.resolve(reference, data)) {
-                    is HttpResponseVariableValueResult.Failure -> return appendPreparationFailure(
-                        output,
-                        index,
-                        requests.size,
-                        request,
-                        "${value.message} The dependent request was not sent.",
-                        progressHandler
-                    )
+                    is HttpResponseVariableValueResult.Failure -> {
+                        appendPreparationFailure(
+                            output,
+                            index,
+                            requests.size,
+                            request,
+                            "${value.message} The dependent request was not sent.",
+                            progressHandler
+                        )
+                        return finish()
+                    }
                     is HttpResponseVariableValueResult.Success -> resolvedResponseValues[reference.expression] = value.value
                 }
             }
@@ -256,14 +285,17 @@ class HttpRequestRunner(
                 fileVariables,
                 resolvedResponseValues
             )) {
-                is VariableResolutionResult.Failure -> return appendPreparationFailure(
-                    output,
-                    index,
-                    requests.size,
-                    request,
-                    "${resolved.message} The dependent request was not sent.",
-                    progressHandler
-                )
+                is VariableResolutionResult.Failure -> {
+                    appendPreparationFailure(
+                        output,
+                        index,
+                        requests.size,
+                        request,
+                        "${resolved.message} The dependent request was not sent.",
+                        progressHandler
+                    )
+                    return finish()
+                }
                 is VariableResolutionResult.Success -> resolved.request
             }
             val displayRequest = if (references.isEmpty()) resolvedRequest else request
@@ -275,26 +307,42 @@ class HttpRequestRunner(
                 val result = formatExchange(requestDetails, "RESPONSE\n------\n$message")
                 appendResult(output, index, requests.size, request.name, result)
                 progressHandler(output.toString())
-                return output.toString()
+                return finish()
             }
             session.activeCall.set(call)
             if (session.cancelled.get()) call.cancel()
             val started = System.nanoTime()
             var failureMessage: String? = null
             var capturedResponseData: Pair<String, HttpResponseVariableData>? = null
+            var responseAssertionResults = emptyList<HttpResponseAssertionResult>()
             val response = try {
                 call.execute().use { result ->
                     val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                    transport.responseSnapshot(result, elapsedMillis).also {
-                        recordHistory(requestSnapshot, it, null)
-                        val requestName = request.name
-                        if (requestName != null && plan.lastReferenceIndex[requestName]?.let { it > index } == true) {
-                            capturedResponseData = requestName to transport.responseVariableData(
-                                result,
-                                requestName in plan.bodyReferenceNames
-                            )
-                        }
+                    val snapshot = transport.responseSnapshot(result, elapsedMillis)
+                    val requestName = request.name
+                    val needsResponseData = request.assertions.isNotEmpty() ||
+                        requestName != null && plan.lastReferenceIndex[requestName]?.let { it > index } == true
+                    val responseData = if (needsResponseData) {
+                        transport.responseVariableData(
+                            result,
+                            request.assertions.any { it is HttpResponseAssertion.Json } ||
+                                requestName?.let { it in plan.bodyReferenceNames } == true
+                        )
+                    } else {
+                        null
                     }
+                    if (responseData != null && request.assertions.isNotEmpty()) {
+                        responseAssertionResults = HttpResponseAssertionEvaluator.evaluate(
+                            request.assertions,
+                            HttpResponseAssertionData(result.code, responseData.headers, responseData.body, responseData.bodyTooLarge)
+                        )
+                        assertionSummary += responseAssertionResults.map { AssertionSummaryEntry(index, request.name, it) }
+                    }
+                    recordHistory(requestSnapshot, snapshot, null, responseAssertionResults)
+                    if (requestName != null && needsResponseData && plan.lastReferenceIndex[requestName]?.let { it > index } == true) {
+                        capturedResponseData = requestName to responseData!!
+                    }
+                    snapshot
                 }
             } catch (failure: Exception) {
                 failureMessage = if (call.isCanceled() || failure is InterruptedIOException) {
@@ -310,43 +358,58 @@ class HttpRequestRunner(
             capturedResponseData?.let { (name, data) -> responseDataByName[name] = data }
             val responseDetails = response?.let(transport::formatResponse)
                 ?: "RESPONSE\n------\n${failureMessage.orEmpty()}"
-            val result = formatExchange(requestDetails, responseDetails)
+            val result = formatExchange(requestDetails, responseDetails, responseAssertionResults)
             val withinOutputLimit = appendResult(output, index, requests.size, request.name, result)
             progressHandler(output.toString())
-            if (!withinOutputLimit) return output.toString()
+            if (!withinOutputLimit) return finish()
             if (session.cancelled.get()) {
                 appendCancellation(output)
                 progressHandler(output.toString())
-                return output.toString()
+                return finish()
             }
             if (responseDetails.startsWith("RESPONSE\n------\nRequest failed:")) {
                 if (index + 1 < requests.size) {
                     output.append("Remaining requests were not run because the response was unavailable.\n")
                     progressHandler(output.toString())
                 }
-                return output.toString()
+                return finish()
             }
         }
-        return output.toString()
+        return finish()
     }
 
     private fun recordHistory(
         request: HttpHistoryRequest,
         response: HttpHistoryResponse?,
-        error: String?
+        error: String?,
+        assertions: List<HttpResponseAssertionResult> = emptyList()
     ) {
         historyRecorder(
             HttpHistoryRecord(
                 recordedAt = Instant.now().toString(),
                 request = request,
                 response = response,
-                error = error
+                error = error,
+                assertions = assertions
             )
         )
     }
 
-    private fun formatExchange(requestDetails: String, responseDetails: String): String =
-        "$requestDetails\n\n$responseDetails"
+    private fun formatExchange(
+        requestDetails: String,
+        responseDetails: String,
+        assertions: List<HttpResponseAssertionResult> = emptyList()
+    ): String = buildString {
+        append(requestDetails).append("\n\n").append(responseDetails)
+        if (assertions.isNotEmpty()) {
+            append("\n\nASSERTIONS\n----------\n")
+            assertions.forEach { assertion ->
+                append(if (assertion.passed) "PASS " else "FAIL ").append(assertion.expression)
+                assertion.detail?.let { append(" — ").append(it) }
+                append('\n')
+            }
+        }
+    }
 
     private fun appendResult(output: StringBuilder, index: Int, total: Int, name: String?, result: String): Boolean {
         val label = buildString {
@@ -384,6 +447,12 @@ class HttpRequestRunner(
         if (output.isNotEmpty()) output.append('\n')
         output.append("Execution cancelled. Remaining requests were not run.")
     }
+
+    private data class AssertionSummaryEntry(
+        val index: Int,
+        val requestName: String?,
+        val result: HttpResponseAssertionResult
+    )
 
     private data class RequestPlan(
         val referencesByIndex: List<List<HttpResponseVariableReference>>,

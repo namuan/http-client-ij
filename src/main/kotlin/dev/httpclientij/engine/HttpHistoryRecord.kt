@@ -1,11 +1,14 @@
 package dev.httpclientij.engine
 
+import dev.httpclientij.core.HttpResponseAssertionResult
+
 data class HttpHistoryRecord(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val recordedAt: String,
     val request: HttpHistoryRequest,
     val response: HttpHistoryResponse?,
-    val error: String?
+    val error: String?,
+    val assertions: List<HttpResponseAssertionResult> = emptyList()
 )
 
 data class HttpHistoryRequest(

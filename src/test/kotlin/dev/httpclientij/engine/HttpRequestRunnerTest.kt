@@ -60,6 +60,85 @@ class HttpRequestRunnerTest {
     }
 
     @Test
+    fun reportsAssertionResultsAndContinuesRunAllAfterFailures() {
+        val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/first") { exchange ->
+            receivedPaths += exchange.requestURI.path
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val body = """{"id":1}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/second") { exchange ->
+            receivedPaths += exchange.requestURI.path
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val body = """{"ok":true}""".toByteArray()
+            exchange.sendResponseHeaders(202, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val history = mutableListOf<HttpHistoryRecord>()
+        val runner = HttpRequestRunner(historyRecorder = history::add)
+        try {
+            val source = """### first
+# @assert status == 200
+# @assert header Content-Type contains application/json
+# @assert json $.id == 2
+GET http://127.0.0.1:${server.address.port}/first
+### second
+# @assert status >= 202
+# @assert json $.ok == true
+GET http://127.0.0.1:${server.address.port}/second
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertEquals(listOf("/first", "/second"), receivedPaths)
+            assertContains(result, "FAIL json $.id == 2")
+            assertContains(result, "PASS json $.ok == true")
+            assertContains(result, "ASSERTION SUMMARY\n-----------------\n4 passed, 1 failed")
+            assertContains(result, "Request 1 — first — json $.id == 2")
+            assertEquals(listOf(true, true, false), history[0].assertions.map { it.passed })
+            assertEquals(listOf(true, true), history[1].assertions.map { it.passed })
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun malformedAssertionsPreventRunAllFromSendingRequests() {
+        val receivedRequestCount = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            receivedRequestCount.incrementAndGet()
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val source = """### first
+# @assert status == 200
+GET http://127.0.0.1:${server.address.port}/first
+### invalid
+# @assert status =
+GET http://127.0.0.1:${server.address.port}/second
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertEquals(0, receivedRequestCount.get())
+            assertContains(result, "Cannot run file; no requests were sent.")
+            assertContains(result, "Expected status assertion")
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun chainsEarlierResponseBodyAndHeaderValuesIntoLaterRequests() {
         val receivedAuthorization = AtomicReference<String?>()
         val receivedSession = AtomicReference<String?>()

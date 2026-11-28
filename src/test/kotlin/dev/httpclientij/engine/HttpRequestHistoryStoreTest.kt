@@ -1,6 +1,7 @@
 package dev.httpclientij.engine
 
 import com.google.gson.JsonParser
+import dev.httpclientij.core.HttpResponseAssertionResult
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.io.TempDir
@@ -21,13 +22,14 @@ class HttpRequestHistoryStoreTest {
         val json = JsonParser.parseString(Files.readString(file)).asJsonObject
 
         assertTrue(file.startsWith(tempDirectory.resolve(".idea/http-client-ij/history")))
-        assertEquals(1, json.get("schemaVersion").asInt)
+        assertEquals(2, json.get("schemaVersion").asInt)
         assertEquals(record.recordedAt, json.get("recordedAt").asString)
         assertEquals("POST", json.getAsJsonObject("request").get("method").asString)
         assertEquals("https://example.test/items", json.getAsJsonObject("request").get("url").asString)
         assertEquals(201, json.getAsJsonObject("response").get("statusCode").asInt)
         assertEquals("created", json.getAsJsonObject("response").get("bodyPreview").asString)
         assertTrue(json.get("error").isJsonNull)
+        assertTrue(json.getAsJsonArray("assertions")[0].asJsonObject.get("passed").asBoolean)
     }
 
     @Test
@@ -64,6 +66,7 @@ class HttpRequestHistoryStoreTest {
             bodyPreview = "created",
             bodyTruncated = false
         ),
-        error = null
+        error = null,
+        assertions = listOf(HttpResponseAssertionResult("status == 201", true, null))
     )
 }

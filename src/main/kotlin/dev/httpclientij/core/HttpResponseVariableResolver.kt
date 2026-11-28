@@ -126,7 +126,7 @@ internal object HttpResponseVariableResolver {
         return HttpResponseVariableValueResult.Success(selected.asVariableValue())
     }
 
-    private fun select(root: JsonElement, selector: String): JsonElement? {
+    internal fun select(root: JsonElement, selector: String): JsonElement? {
         var current = root
         var index = 1
         while (index < selector.length) {
