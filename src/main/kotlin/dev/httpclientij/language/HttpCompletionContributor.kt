@@ -129,17 +129,27 @@ class HttpCompletionContributor : CompletionContributor() {
         context: HttpVariableCompletionContext,
         result: CompletionResultSet
     ) {
-        val fileNames = HttpVariableResolver.fileVariableNames(source)
-        val requestFilePath = file.virtualFile?.path
-        val environmentName = HttpRunActionSupport.selectedEnvironmentName(file.project, requestFilePath)
-        val environmentNames = environmentName?.let {
-            environmentLoader.variableNames(it, requestFilePath, file.project.basePath)
-        }.orEmpty().filter(variableNamePattern::matches)
-        val fileNameSet = fileNames.toSet()
         val filtered = result.withPrefixMatcher(context.prefix)
-        fileNames.forEach { name -> addVariableCompletion(filtered, name, "File variable", context) }
-        environmentNames.filterNot(fileNameSet::contains).forEach { name ->
-            addVariableCompletion(filtered, name, "Environment variable", context)
+        if (!context.isDynamic) {
+            val fileNames = HttpVariableResolver.fileVariableNames(source)
+            val requestFilePath = file.virtualFile?.path
+            val environmentName = HttpRunActionSupport.selectedEnvironmentName(file.project, requestFilePath)
+            val environmentNames = environmentName?.let {
+                environmentLoader.variableNames(it, requestFilePath, file.project.basePath)
+            }.orEmpty().filter(variableNamePattern::matches)
+            val fileNameSet = fileNames.toSet()
+            fileNames.forEach { name -> addVariableCompletion(filtered, name, "File variable", context) }
+            environmentNames.filterNot(fileNameSet::contains).forEach { name ->
+                addVariableCompletion(filtered, name, "Environment variable", context)
+            }
+        }
+        dynamicVariables.filter { it.startsWith(context.prefix, ignoreCase = true) }.forEach { expression ->
+            val insertion = expression + if (context.appendClosingDelimiter) "}}" else ""
+            filtered.addElement(
+                LookupElementBuilder.create(insertion)
+                    .withPresentableText(expression)
+                    .withTypeText("Dynamic variable")
+            )
         }
     }
 
@@ -179,6 +189,21 @@ class HttpCompletionContributor : CompletionContributor() {
 
     private companion object {
         val variableNamePattern = Regex("[A-Za-z0-9_.-]+")
+        val dynamicVariables = listOf(
+            "\$uuid",
+            "\$random.uuid",
+            "\$timestamp",
+            "\$isoTimestamp",
+            "\$randomInt",
+            "\$random.integer",
+            "\$random.integer(0, 1000)",
+            "\$random.float",
+            "\$random.float(0, 1000)",
+            "\$random.alphabetic(10)",
+            "\$random.alphanumeric(10)",
+            "\$random.hexadecimal(10)",
+            "\$random.email"
+        )
         val headerNames = listOf(
             "Accept",
             "Accept-Encoding",

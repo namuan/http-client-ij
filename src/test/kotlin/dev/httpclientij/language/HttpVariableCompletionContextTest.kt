@@ -20,6 +20,29 @@ class HttpVariableCompletionContextTest {
     }
 
     @Test
+    fun schedulesAutoPopupWhenAnOpeningVariableDelimiterIsCompleted() {
+        val source = "GET https://example.test/{{"
+
+        assertEquals(true, HttpVariableAutoPopupTrigger.shouldSchedule(source, source.length, '{'))
+        assertEquals(false, HttpVariableAutoPopupTrigger.shouldSchedule(source.dropLast(1), source.length - 1, '{'))
+        assertEquals(false, HttpVariableAutoPopupTrigger.shouldSchedule("# {{", 4, '{'))
+        assertEquals(false, HttpVariableAutoPopupTrigger.shouldSchedule(source, source.length, 'x'))
+    }
+
+    @Test
+    fun detectsDynamicVariablePrefixesAndFunctionArguments() {
+        val source = "GET https://example.test/{{\$random.integer(100, "
+
+        val context = assertIs<HttpVariableCompletionContext>(
+            HttpVariableCompletionContextDetector.detect(source, source.length)
+        )
+
+        assertEquals("\$random.integer(100, ", context.prefix)
+        assertEquals(true, context.isDynamic)
+        assertEquals(true, context.appendClosingDelimiter)
+    }
+
+    @Test
     fun detectsIncompleteVariableInHeadersAndBodies() {
         val header = "GET https://example.test/\nAuthorization: Bearer {{tok"
         val body = "POST https://example.test/\n\n{\"token\": \"{{tok"

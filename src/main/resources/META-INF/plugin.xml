@@ -14,6 +14,7 @@
         <annotator language="Http" implementationClass="dev.httpclientij.language.HttpRequestAnnotator" />
         <annotator language="Http" implementationClass="dev.httpclientij.language.HttpSyntaxAnnotator" />
         <completion.contributor language="Http" implementationClass="dev.httpclientij.language.HttpCompletionContributor" />
+        <typedHandler implementation="dev.httpclientij.language.HttpVariableTypedHandler" />
         <toolWindow id="HTTP Client" anchor="bottom" factoryClass="dev.httpclientij.ui.HttpResponseToolWindowFactory" />
     </extensions>
     <actions>

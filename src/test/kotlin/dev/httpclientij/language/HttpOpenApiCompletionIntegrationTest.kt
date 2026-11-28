@@ -36,5 +36,25 @@ class HttpOpenApiCompletionIntegrationTest : BasePlatformTestCase() {
         val endpointCompletions = myFixture.lookupElementStrings.orEmpty()
         assertTrue(endpointCompletions.contains("https://api.example.test/v1/users"))
         assertTrue(endpointCompletions.contains("https://api.example.test/v1/users/{userId}"))
+
+        myFixture.configureByText("dynamic.http", "GET https://example.test/{{\$<caret>}}\n")
+        myFixture.completeBasic()
+
+        val dynamicVariables = myFixture.lookupElementStrings.orEmpty()
+        assertTrue(dynamicVariables.contains("\$uuid"))
+        assertTrue(dynamicVariables.contains("\$random.integer(0, 1000)"))
+        assertTrue(dynamicVariables.contains("\$random.alphanumeric(10)"))
+
+        myFixture.configureByText("dynamic-functions.http", "GET https://example.test/{{\$random.i<caret>\n")
+        myFixture.completeBasic()
+
+        assertTrue(myFixture.lookupElementStrings.orEmpty().contains("\$random.integer(0, 1000)}}"))
+
+        myFixture.configureByText("mixed-variables.http", "@host = api.example.test\nGET https://example.test/{{<caret>}}\n")
+        myFixture.completeBasic()
+
+        val mixedVariables = myFixture.lookupElementStrings.orEmpty()
+        assertTrue(mixedVariables.contains("host"))
+        assertTrue(mixedVariables.contains("\$uuid"))
     }
 }

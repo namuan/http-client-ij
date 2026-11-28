@@ -108,6 +108,74 @@ GET http://127.0.0.1:${server.address.port}/second
     }
 
     @Test
+    fun resolvesDynamicVariablesOncePerRequestAndRefreshesThemForLaterRequests() {
+        val receivedValues = Collections.synchronizedList(mutableListOf<Triple<String, String, String>>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            val urlValue = exchange.requestURI.rawQuery.substringAfter("id=")
+            val headerValue = exchange.requestHeaders.getFirst("X-Request-Id")
+            val repeatedValue = exchange.requestHeaders.getFirst("X-Request-Id-Again")
+            receivedValues += Triple(urlValue, headerValue, repeatedValue)
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val source = """### first
+GET http://127.0.0.1:${server.address.port}/?id={{${'$'}uuid}}
+X-Request-Id: {{${'$'}uuid}}
+X-Request-Id-Again: {{${'$'}uuid}}
+### second
+GET http://127.0.0.1:${server.address.port}/?id={{${'$'}uuid}}
+X-Request-Id: {{${'$'}uuid}}
+X-Request-Id-Again: {{${'$'}uuid}}
+"""
+
+            runner.executeAll(source) {}
+
+            assertEquals(2, receivedValues.size)
+            receivedValues.forEach { (urlValue, headerValue, repeatedValue) ->
+                assertEquals(urlValue, headerValue)
+                assertEquals(urlValue, repeatedValue)
+            }
+            assertTrue(receivedValues[0].first != receivedValues[1].first)
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun invalidDynamicVariablesPreventRunAllFromSendingRequests() {
+        val receivedRequestCount = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            receivedRequestCount.incrementAndGet()
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val source = """### first
+GET http://127.0.0.1:${server.address.port}/first
+### invalid
+GET http://127.0.0.1:${server.address.port}/second?id={{${'$'}random.integer(5, 5)}}
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertEquals(0, receivedRequestCount.get())
+            assertContains(result, "Cannot run file; no requests were sent.")
+            assertContains(result, "Dynamic integer lower bound must be less than its upper bound.")
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun malformedAssertionsPreventRunAllFromSendingRequests() {
         val receivedRequestCount = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

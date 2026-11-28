@@ -70,20 +70,21 @@ object HttpVariableResolver {
         responseVariables: Map<String, String> = emptyMap()
     ): VariableResolutionResult {
         val variables = environmentVariables + fileVariables
+        val dynamicValues = mutableMapOf<String, String>()
         return try {
-            val url = substitute(request.url, variables, responseVariables, emptyList())
+            val url = substitute(request.url, variables, responseVariables, emptyList(), dynamicValues)
             val uri = runCatching { URI(url) }.getOrNull()
             if (uri == null || uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https") || uri.host.isNullOrBlank()) {
                 throw ResolutionFailure("Variable resolution produced an invalid HTTP URL.")
             }
             val headers = request.headers.map { header ->
-                val value = substitute(header.value, variables, responseVariables, emptyList())
+                val value = substitute(header.value, variables, responseVariables, emptyList(), dynamicValues)
                 if ('\r' in value || '\n' in value) {
                     throw ResolutionFailure("Variable resolution introduced a line break in a header.")
                 }
                 header.copy(value = value)
             }
-            val body = request.body?.let { substitute(it, variables, responseVariables, emptyList()) }
+            val body = request.body?.let { substitute(it, variables, responseVariables, emptyList(), dynamicValues) }
             VariableResolutionResult.Success(request.copy(url = url, headers = headers, body = body))
         } catch (failure: ResolutionFailure) {
             VariableResolutionResult.Failure(failure.message ?: "Variable resolution failed.")
@@ -94,7 +95,8 @@ object HttpVariableResolver {
         value: String,
         variables: Map<String, String>,
         responseVariables: Map<String, String>,
-        chain: List<String>
+        chain: List<String>,
+        dynamicValues: MutableMap<String, String>
     ): String {
         val output = StringBuilder()
         var cursor = 0
@@ -107,10 +109,19 @@ object HttpVariableResolver {
                     output.append(responseVariables[name] ?: throw ResolutionFailure("Unresolved response reference: {{$name}}"))
                 }
                 HttpResponseVariableReferenceResult.NotReference -> {
-                    if (!variableNamePattern.matches(name)) {
-                        throw ResolutionFailure("Invalid variable reference.")
+                    if (name.startsWith("$")) {
+                        val dynamicValue = try {
+                            HttpDynamicVariableResolver.resolve(name, dynamicValues)
+                        } catch (failure: IllegalArgumentException) {
+                            throw ResolutionFailure(failure.message ?: "Invalid dynamic variable.")
+                        }
+                        output.append(dynamicValue)
+                    } else {
+                        if (!variableNamePattern.matches(name)) {
+                            throw ResolutionFailure("Invalid variable reference.")
+                        }
+                        output.append(resolveVariable(name, variables, responseVariables, chain, dynamicValues))
                     }
-                    output.append(resolveVariable(name, variables, responseVariables, chain))
                 }
             }
             cursor = match.range.last + 1
@@ -127,11 +138,12 @@ object HttpVariableResolver {
         name: String,
         variables: Map<String, String>,
         responseVariables: Map<String, String>,
-        chain: List<String>
+        chain: List<String>,
+        dynamicValues: MutableMap<String, String>
     ): String {
         if (name in chain) throw ResolutionFailure("Circular variable reference: ${chain.plus(name).joinToString(" → ")}")
         val value = variables[name] ?: throw ResolutionFailure("Unresolved variable: $name")
-        return substitute(value, variables, responseVariables, chain + name)
+        return substitute(value, variables, responseVariables, chain + name, dynamicValues)
     }
 
     private class ResolutionFailure(message: String) : RuntimeException(message)

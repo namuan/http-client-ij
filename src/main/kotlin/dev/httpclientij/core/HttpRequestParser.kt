@@ -4,7 +4,7 @@ import java.net.URI
 import java.util.Locale
 
 object HttpRequestParser {
-    private val requestLinePattern = Regex("""^([!#$%&'*+.^_`|~0-9A-Za-z-]+)[ \t]+(\S+)(?:[ \t]+(HTTP/1\.1))?$""")
+    private val requestLinePattern = Regex("""^([!#$%&'*+.^_`|~0-9A-Za-z-]+)[ \t]+((?:[^\s{}]|\{\{[^{}]*}})+)(?:[ \t]+(HTTP/1\.1))?$""")
     private val separatorPattern = Regex("""^\s*###(?:\s+(.*))?\s*$""")
     private val variablePattern = Regex("""\{\{[^{}]*}}""")
     private val fileVariablePattern = Regex("""^[ \t]*@[A-Za-z0-9_.-]+[ \t]*=.*$""")

@@ -109,6 +109,31 @@ Request 2 — failingChecks — status == 201 — Expected status == 201, got 20
 Request 2 — failingChecks — json $.id == 999 — JSON selector '$.id' did not match the expected value.
 ```
 
+### Try dynamic variables
+
+Dynamic values can supply unique identifiers, timestamps, and random test data without file or environment declarations. Repeated uses of the same expression within one request share a value; each request execution generates fresh values.
+
+```http
+### createDynamicPost
+POST https://jsonplaceholder.typicode.com/posts
+X-Request-Id: {{$uuid}}
+X-Request-Id-Again: {{$uuid}}
+Content-Type: application/json
+
+{
+  "requestId": "{{$uuid}}",
+  "createdAt": "{{$isoTimestamp}}",
+  "createdEpoch": {{$timestamp}},
+  "randomInt": {{$randomInt}},
+  "boundedInteger": {{$random.integer(100, 500)}},
+  "score": {{$random.float(10.5, 20.3)}},
+  "name": "{{$random.alphabetic(8)}}",
+  "code": "{{$random.alphanumeric(12)}}",
+  "hex": "{{$random.hexadecimal(16)}}",
+  "email": "{{$random.email}}"
+}
+```
+
 ### Try environment selection
 
 To supply the base URL and post ID from an environment instead of the file variables above, remove the two `@` declarations from `jsonplaceholder.http` and create a project-root `http-client.env.json`:
@@ -133,15 +158,15 @@ Supported syntax is intentionally small:
 - Requests use an absolute `http://` or `https://` URL and a valid HTTP method token.
 - Requests may be separated by `###`; the text after the separator is shown as the request name.
 - Optional `HTTP/1.1` on the request line forces HTTP/1.1. Without it, OkHttp negotiates the protocol.
-- Headers use `Name: value`; repeated headers are preserved. HTTP methods, URLs, headers, comments, separators, and variables are syntax-colored. Basic completion suggests common header names, context-specific values, and `{{variable}}` names from file declarations and the selected environment. OpenAPI 3.x method and endpoint completion is enabled for configured local JSON or YAML specifications.
+- Headers use `Name: value`; repeated headers are preserved. HTTP methods, URLs, headers, comments, separators, and variables are syntax-colored. Basic completion suggests common header names and context-specific values. Typing `{{` opens variable completion with names from file declarations and the selected environment, plus supported `{{$...}}` dynamic variables. OpenAPI 3.x method and endpoint completion is enabled for configured local JSON or YAML specifications.
 - An empty line separates headers from an inline text body.
 - **Code | Reformat Code** formats valid JSON (`application/json` or `+json`) and XML (`application/xml`, `text/xml`, or `+xml`) request bodies throughout the formatted range; Content-Type parameters are accepted. Invalid JSON/XML and unsupported content types are left unchanged. XML mixed content, namespaces, and CDATA are preserved. Indentation follows the HTTP file code style. The **Format HTTP Request Body** editor action formats only the body at the caret.
 - Configure OpenAPI completion with a project-root `http-client.openapi.json` file containing spec paths relative to the project root, for example `{"specs":["api/openapi.yaml","api/admin.json"]}`. Only local OpenAPI 3.x specs are read; missing, malformed, or unsupported specs are ignored. Completion offers methods on request lines and matching full endpoint URLs, including `{parameter}` placeholders from templated paths.
 - `#` and `//` comment lines are accepted before a request or among its headers. Declarative response assertions use `# @assert` comments before the request line or among headers, before the blank line that starts a body. Supported checks are `status == 200` (also `!=`, `<`, `<=`, `>`, and `>=`), `header Content-Type contains application/json` (also `exists`, `==`, and `!=`), and `json $.items[0].id == 1` (also `!=` and `exists`). JSON equality values must be valid JSON literals; body selectors use the same simple selector syntax as response references. Header names are case-insensitive and values are compared case-sensitively. Assertion bodies are limited to 1 MiB. Malformed assertions block Run All before any request is sent. Assertion failures do not stop subsequent requests; each check is shown with its response and the final Run All summary lists failures. A future CLI should exit non-zero when any assertion fails; this plugin does not currently provide a CLI.
-- File variables use `@name = value` in a request-section preamble and `{{name}}` references in URLs, headers, bodies, and other variable values. They are file-scoped across requests. Named requests can expose earlier responses to later requests in **Run All**: use a simple identifier in the separator (for example, `### login`), then reference JSON values with `{{login.response.body.$.data.token}}` or headers with `{{login.response.headers.X-Auth-Token}}`. Body selectors support `$`, `.property` (letters, digits, underscores, or hyphens), and numeric array indexes such as `$.items[0].id`. References must target a uniquely named earlier request; missing selectors stop the dependent request. Place response references directly in request URLs, headers, or bodies; `@` variable declarations remain static. Response bodies over 1 MiB cannot be used for body references. Response references are not available when running a single request under the caret.
+- File variables use `@name = value` in a request-section preamble and `{{name}}` references in URLs, headers, bodies, and other variable values. They are file-scoped across requests. Named requests can expose earlier responses to later requests in **Run All**: use a simple identifier in the separator (for example, `### login`), then reference JSON values with `{{login.response.body.$.data.token}}` or headers with `{{login.response.headers.X-Auth-Token}}`. Body selectors support `$`, `.property` (letters, digits, underscores, or hyphens), and numeric array indexes such as `$.items[0].id`. References must target a uniquely named earlier request; missing selectors stop the dependent request. Place response references directly in request URLs, headers, or bodies; response references are not evaluated in `@` variable declarations. Response bodies over 1 MiB cannot be used for body references. Response references are not available when running a single request under the caret. Dynamic values use `{{$uuid}}` or `{{$random.uuid}}`, `{{$timestamp}}` (Unix seconds), `{{$isoTimestamp}}` (UTC ISO-8601), and `{{$randomInt}}` (0–1000 inclusive). `{{$random.integer(from, to)}}` and `{{$random.float(from, to)}}` use an inclusive lower and exclusive upper bound; each also supports no arguments, defaulting to 0–1000. `{{$random.alphabetic(length)}}`, `{{$random.alphanumeric(length)}}`, and `{{$random.hexadecimal(length)}}` require a length from 1 to 65,536; alphanumeric values may contain underscores. `{{$random.email}}` generates an address at `example.com`. Identical dynamic expressions reuse their generated value within one request; values are refreshed for each request execution. Invalid dynamic variable names or arguments block Run All before any request is sent.
 - Public `http-client.env.json` and private `http-client.private.env.json` files provide scalar values. The selected environment is remembered per request file; use **Tools | Select HTTP Environment** to switch it. The different-environment gutter option does not change the remembered environment. Only the environment name is stored, not its values. Private values override public values, and file variables override environment values. The closest matching file of each kind from the request directory up to the project root is used.
 
-Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything; response selectors are checked after their source response arrives and before the dependent request is sent. Header substitutions containing line breaks are rejected. Response-derived values are not included in the dependent request's displayed or saved request details; response previews in history may still contain sensitive data, so review history before sharing. Dynamic/system variables, full JSONPath, script-created variables, relative URLs, external body files, scripting, and WebSocket/GraphQL/gRPC requests are not implemented. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
+Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything; response selectors are checked after their source response arrives and before the dependent request is sent. Header substitutions containing line breaks are rejected. Response-derived values are not included in the dependent request's displayed or saved request details; response previews in history may still contain sensitive data, so review history before sharing. Full JSONPath, script-created variables, relative URLs, external body files, scripting, and WebSocket/GraphQL/gRPC requests are not implemented. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
 
 Parser, variable-resolution, environment-loading, and transport tests include response chaining, sequential Run All ordering, cancellation preventing later requests, preflight validation, local HTTP requests, and requests routed through an ephemeral test proxy. Requests use IntelliJ's configured proxy selector and IDE-managed credentials for HTTP Basic proxy challenges. Other proxy-authentication schemes, custom IDE trust-store behavior, and binary response handling are not implemented.
 

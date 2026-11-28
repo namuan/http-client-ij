@@ -3,12 +3,14 @@ package dev.httpclientij.language
 internal data class HttpVariableCompletionContext(
     val prefix: String,
     val replacementStart: Int,
-    val appendClosingDelimiter: Boolean
+    val appendClosingDelimiter: Boolean,
+    val isDynamic: Boolean
 )
 
 internal object HttpVariableCompletionContextDetector {
     private val variableNamePattern = Regex("""[A-Za-z0-9_.-]*""")
-    private val requestLinePattern = Regex("""^[!#$%&'*+.^_`|~0-9A-Za-z-]+[ \t]+\S+(?:[ \t]+HTTP/1\.1)?$""")
+    private val dynamicVariablePrefixPattern = Regex("""\$[A-Za-z0-9_.,() -]*""")
+    private val requestLinePattern = Regex("""^[!#$%&'*+.^_`|~0-9A-Za-z-]+[ \t]+(?:[^\s{}]|\{\{[^{}]*}})+(?:[ \t]+HTTP/1\.1)?$""")
     private val separatorPattern = Regex("""^\s*###(?:\s+.*)?$""")
     private val fileVariablePattern = Regex("""^[ \t]*@[A-Za-z0-9_.-]+[ \t]*=.*$""")
 
@@ -23,13 +25,16 @@ internal object HttpVariableCompletionContextDetector {
         val opening = linePrefix.lastIndexOf("{{")
         if (opening < 0 || linePrefix.lastIndexOf("}}") > opening) return null
         val prefix = linePrefix.substring(opening + 2)
-        if (!variableNamePattern.matches(prefix)) return null
+        val isDynamic = prefix.startsWith("$")
+        val isValidPrefix = if (isDynamic) dynamicVariablePrefixPattern.matches(prefix) else variableNamePattern.matches(prefix)
+        if (!isValidPrefix) return null
         val suffix = source.substring(offset, lineEnd)
         if (suffix.isNotEmpty() && !suffix.startsWith("}}")) return null
         return HttpVariableCompletionContext(
             prefix = prefix,
             replacementStart = lineStart + opening + 2,
-            appendClosingDelimiter = !suffix.startsWith("}}")
+            appendClosingDelimiter = !suffix.startsWith("}}"),
+            isDynamic = isDynamic
         )
     }
 
