@@ -1,12 +1,16 @@
 package dev.httpclientij.ui
 
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import dev.httpclientij.engine.HttpExecutionService
 import dev.httpclientij.engine.HttpHistoryEntry
 import dev.httpclientij.engine.HttpHistoryRecord
+import dev.httpclientij.engine.HttpHistoryReplayPreparation
+import dev.httpclientij.engine.HttpHistoryReplayPreparer
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Font
+import java.awt.FlowLayout
 import javax.swing.BorderFactory
 import javax.swing.DefaultListCellRenderer
 import javax.swing.DefaultListModel
@@ -22,12 +26,19 @@ import javax.swing.ListSelectionModel
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 
-class HttpHistoryPanel(private val project: Project) : JPanel(BorderLayout()) {
+class HttpHistoryPanel(
+    private val project: Project,
+    private val showReplayResult: (String) -> Unit
+) : JPanel(BorderLayout()) {
     private val filterField = JTextField().apply {
         toolTipText = "Search request history"
     }
     private val listModel = DefaultListModel<HttpHistoryEntry>()
     private val historyList = JList(listModel)
+    private val replayButton = JButton("Replay").apply {
+        isEnabled = false
+        addActionListener { replaySelected() }
+    }
     private val detailArea = JTextArea().apply {
         isEditable = false
         font = Font(Font.MONOSPACED, Font.PLAIN, 12)
@@ -41,7 +52,10 @@ class HttpHistoryPanel(private val project: Project) : JPanel(BorderLayout()) {
             border = BorderFactory.createEmptyBorder(6, 6, 4, 6)
             add(JLabel("Search"), BorderLayout.WEST)
             add(filterField, BorderLayout.CENTER)
-            add(JButton("Refresh").apply { addActionListener { refresh() } }, BorderLayout.EAST)
+            add(JPanel(FlowLayout(FlowLayout.RIGHT, 6, 0)).apply {
+                add(replayButton)
+                add(JButton("Refresh").apply { addActionListener { refresh() } })
+            }, BorderLayout.EAST)
         }
         val warning = JLabel("History can include sensitive body previews; sensitive headers are redacted.").apply {
             border = BorderFactory.createEmptyBorder(0, 8, 6, 8)
@@ -67,6 +81,7 @@ class HttpHistoryPanel(private val project: Project) : JPanel(BorderLayout()) {
             }
         }
         historyList.addListSelectionListener { event ->
+            replayButton.isEnabled = historyList.selectedValue != null
             if (!event.valueIsAdjusting) showSelection()
         }
         filterField.document.addDocumentListener(object : DocumentListener {
@@ -110,6 +125,30 @@ class HttpHistoryPanel(private val project: Project) : JPanel(BorderLayout()) {
             historyList.ensureIndexIsVisible(selectedIndex)
         } else {
             showEmptyState(if (entries.isEmpty()) "No request history found." else "No history matches this search.")
+        }
+    }
+
+    private fun replaySelected() {
+        val record = historyList.selectedValue?.record ?: return
+        when (val prepared = HttpHistoryReplayPreparer.prepare(record)) {
+            is HttpHistoryReplayPreparation.Failure -> Messages.showErrorDialog(project, prepared.message, "Cannot Replay Request")
+            is HttpHistoryReplayPreparation.Ready -> {
+                val omittedNotice = if (prepared.omittedRedactedHeaders == 0) {
+                    ""
+                } else {
+                    "\n\n${prepared.omittedRedactedHeaders} redacted header(s) will be omitted."
+                }
+                val confirmation = Messages.showYesNoDialog(
+                    project,
+                    "Replay ${prepared.request.method} ${prepared.request.url}? This may repeat side effects.$omittedNotice",
+                    "Replay HTTP Request",
+                    Messages.getQuestionIcon()
+                )
+                if (confirmation == Messages.YES) {
+                    project.getService(HttpExecutionService::class.java)
+                        .replayHistoryRequest(prepared.request, showReplayResult)
+                }
+            }
         }
     }
 

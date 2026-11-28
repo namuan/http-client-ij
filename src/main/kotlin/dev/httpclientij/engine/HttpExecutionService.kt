@@ -6,6 +6,7 @@ import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
+import dev.httpclientij.core.HttpRequest
 import java.nio.file.Path
 
 @Service(Service.Level.PROJECT)
@@ -51,6 +52,13 @@ class HttpExecutionService(private val project: Project) : Disposable {
     ) {
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = runner.executeAll(source, requestFilePath, projectRoot, environmentName) { publish({ resultHandler(it) }) }
+            publish({ resultHandler(result) })
+        }
+    }
+
+    fun replayHistoryRequest(request: HttpRequest, resultHandler: (String) -> Unit) {
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val result = runner.execute(listOf(request)) { text -> publish({ resultHandler(text) }) }
             publish({ resultHandler(result) })
         }
     }
