@@ -10,6 +10,7 @@
         <lang.parserDefinition language="Http" implementationClass="dev.httpclientij.language.HttpParserDefinition" />
         <codeInsight.lineMarkerProvider language="Http" implementationClass="dev.httpclientij.language.HttpRunLineMarkerProvider" />
         <annotator language="Http" implementationClass="dev.httpclientij.language.HttpRequestAnnotator" />
+        <annotator language="Http" implementationClass="dev.httpclientij.language.HttpSyntaxAnnotator" />
         <completion.contributor language="Http" implementationClass="dev.httpclientij.language.HttpCompletionContributor" />
         <toolWindow id="HTTP Client" anchor="bottom" factoryClass="dev.httpclientij.ui.HttpResponseToolWindowFactory" />
     </extensions>
