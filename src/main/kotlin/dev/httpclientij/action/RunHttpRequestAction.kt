@@ -13,7 +13,7 @@ class RunHttpRequestAction : AnAction(), DumbAware {
     override fun actionPerformed(event: AnActionEvent) {
         val project = event.project ?: return
         val editor = event.getData(CommonDataKeys.EDITOR) ?: return
-        val filePath = event.getData(CommonDataKeys.VIRTUAL_FILE)?.path
+        val filePath = HttpRunActionSupport.requestFilePath(event)
         HttpRunActionSupport.run(project, editor.document.text, editor.caretModel.offset, filePath, false)
     }
 }

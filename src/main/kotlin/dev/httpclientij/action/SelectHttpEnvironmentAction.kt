@@ -12,7 +12,7 @@ class SelectHttpEnvironmentAction : AnAction(), DumbAware {
 
     override fun actionPerformed(event: AnActionEvent) {
         val project = event.project ?: return
-        val filePath = event.getData(CommonDataKeys.VIRTUAL_FILE)?.path
+        val filePath = HttpRunActionSupport.requestFilePath(event)
         HttpRunActionSupport.selectEnvironment(project, filePath)
     }
 }

@@ -1,6 +1,9 @@
 package dev.httpclientij.action
 
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.Messages
@@ -12,6 +15,12 @@ import dev.httpclientij.ui.HttpResponseViewService
 import java.awt.event.MouseEvent
 
 internal object HttpRunActionSupport {
+    fun requestFilePath(event: AnActionEvent): String? {
+        val editor = event.getData(CommonDataKeys.EDITOR)
+        val editorPath = editor?.let { FileDocumentManager.getInstance().getFile(it.document)?.path }
+        return editorPath ?: event.getData(CommonDataKeys.VIRTUAL_FILE)?.path
+    }
+
     fun run(project: Project, source: String, offset: Int, requestFilePath: String?, runAll: Boolean) {
         val service = project.getService(HttpExecutionService::class.java)
         val responseView = project.getService(HttpResponseViewService::class.java)
