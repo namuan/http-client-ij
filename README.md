@@ -17,7 +17,79 @@ Run `./gradlew test buildPlugin verifyPlugin` to run tests, create the plugin ZI
 
 ## Run a request
 
-Open a `.http` or `.rest` file, place the caret anywhere within a request, and choose **Tools | Run HTTP Request Under Caret**. You can also click a request's gutter icon and choose **Run Request** (using the saved environment or selecting one to remember) or **Run Request in a different environment** (choose an environment for this request only; the saved choice is unchanged). To execute the whole file, choose **Tools | Run All HTTP Requests in File**. Run All validates the complete file before sending anything, then runs requests sequentially and stops on cancellation or a transport/preparation error. HTTP error statuses are still displayed as responses. Results appear in the **HTTP Client** tool window. Each execution groups the resolved request line, headers, and inline body with the response status, headers, and body preview. Credential-like request and response headers are redacted; resolved URLs and bodies are shown, with request body output limited to 4096 characters. Each executed request/response is also saved as a standalone pretty-printed JSON file with `schemaVersion`, `recordedAt`, `request`, and `response` or `error` fields under `.idea/http-client-ij/history/`; Run All writes one file per request, and the latest 100 files are retained. These local history files include resolved URLs and body previews, so review them before sharing. Choose **Tools | Cancel HTTP Request** to cancel the active request in that project.
+Open a `.http` or `.rest` file, place the caret anywhere within a request, and choose **Tools | Run HTTP Request Under Caret**. You can also click a request's gutter icon and choose **Run Request** (using the saved environment or selecting one to remember) or **Run Request in a different environment** (choose an environment for this request only; the saved choice is unchanged). To execute the whole file, choose **Tools | Run All HTTP Requests in File**. Run All validates the complete file before sending anything, then runs requests sequentially and stops on cancellation or a transport/preparation error. HTTP error statuses are still displayed as responses. Results appear in the **HTTP Client** tool window. Each execution groups request details with the response status, headers, and body preview. Credential-like request and response headers are redacted; request body output is limited to 4096 characters, and response-derived values are withheld from dependent request details. Each executed request/response is also saved as a standalone pretty-printed JSON file with `schemaVersion`, `recordedAt`, `request`, and `response` or `error` fields under `.idea/http-client-ij/history/`; Run All writes one file per request, and the latest 100 files are retained. History files can contain response-body previews and other sensitive data; dependent requests retain response-reference templates rather than extracted values, so review history before sharing. Choose **Tools | Cancel HTTP Request** to cancel the active request in that project.
+
+## Try it with JSONPlaceholder
+
+Create a file such as `jsonplaceholder.http`, paste this sample, and use **Tools | Run All HTTP Requests in File**. It exercises GET, query parameters, headers, JSON request bodies, file variables, and response chaining:
+
+```http
+@baseUrl = https://jsonplaceholder.typicode.com
+@postId = 1
+
+### getPost
+GET {{baseUrl}}/posts/{{postId}}
+Accept: application/json
+
+### commentsForPost
+GET {{baseUrl}}/comments?postId={{getPost.response.body.$.id}}
+Accept: application/json
+X-Post-Id: {{getPost.response.body.$.id}}
+
+### listPostsByUser
+GET {{baseUrl}}/posts?userId=1
+Accept: application/json
+
+### createPost
+POST {{baseUrl}}/posts
+Accept: application/json
+Content-Type: application/json
+
+{"title":"A sample post","body":"Created from an IntelliJ HTTP file","userId":1}
+
+### getAuthorFromCreatedPost
+GET {{baseUrl}}/users/{{createPost.response.body.$.userId}}
+Accept: application/json
+
+### replacePost
+PUT {{baseUrl}}/posts/{{postId}}
+Accept: application/json
+Content-Type: application/json
+
+{"id":1,"title":"Updated title","body":"Updated body","userId":1}
+
+### updatePostTitle
+PATCH {{baseUrl}}/posts/{{postId}}
+Accept: application/json
+Content-Type: application/json
+
+{"title":"Patched title"}
+
+### deletePost
+DELETE {{baseUrl}}/posts/{{postId}}
+Accept: application/json
+```
+
+`commentsForPost` uses the `id` from `getPost`'s JSON response. `getAuthorFromCreatedPost` uses the `userId` returned by `createPost`. These references work when running the whole file; running an individual request that contains a response reference is intentionally unsupported. JSONPlaceholder simulates writes rather than persisting them, so the POST, PUT, PATCH, and DELETE examples won't change its data. The compact JSON bodies are also handy for trying **Code | Reformat Code** or **Format HTTP Request Body**. Request and response details, timing, and history files are available after execution in the **HTTP Client** tool window and `.idea/http-client-ij/history/`.
+
+### Try environment selection
+
+To supply the base URL and post ID from an environment instead of the file variables above, remove the two `@` declarations from `jsonplaceholder.http` and create a project-root `http-client.env.json`:
+
+```json
+{
+  "post-one": {
+    "baseUrl": "https://jsonplaceholder.typicode.com",
+    "postId": "1"
+  },
+  "post-two": {
+    "baseUrl": "https://jsonplaceholder.typicode.com",
+    "postId": "2"
+  }
+}
+```
+
+Choose **Tools | Select HTTP Environment**, select `post-one` or `post-two`, then run the file. Switch environments to see the requests using different posts. File variables take precedence over environment values, so the `@baseUrl` and `@postId` declarations must be removed for this example.
 
 Supported syntax is intentionally small:
 
@@ -29,12 +101,12 @@ Supported syntax is intentionally small:
 - **Code | Reformat Code** formats valid JSON (`application/json` or `+json`) and XML (`application/xml`, `text/xml`, or `+xml`) request bodies throughout the formatted range; Content-Type parameters are accepted. Invalid JSON/XML and unsupported content types are left unchanged. XML mixed content, namespaces, and CDATA are preserved. Indentation follows the HTTP file code style. The **Format HTTP Request Body** editor action formats only the body at the caret.
 - Configure OpenAPI completion with a project-root `http-client.openapi.json` file containing spec paths relative to the project root, for example `{"specs":["api/openapi.yaml","api/admin.json"]}`. Only local OpenAPI 3.x specs are read; missing, malformed, or unsupported specs are ignored. Completion offers methods on request lines and matching full endpoint URLs, including `{parameter}` placeholders from templated paths.
 - `#` and `//` comment lines are accepted before a request or among its headers.
-- File variables use `@name = value` in a request-section preamble and `{{name}}` references in URLs, headers, bodies, and other variable values. They are file-scoped across requests.
+- File variables use `@name = value` in a request-section preamble and `{{name}}` references in URLs, headers, bodies, and other variable values. They are file-scoped across requests. Named requests can expose earlier responses to later requests in **Run All**: use a simple identifier in the separator (for example, `### login`), then reference JSON values with `{{login.response.body.$.data.token}}` or headers with `{{login.response.headers.X-Auth-Token}}`. Body selectors support `$`, `.property` (letters, digits, underscores, or hyphens), and numeric array indexes such as `$.items[0].id`. References must target a uniquely named earlier request; missing selectors stop the dependent request. Place response references directly in request URLs, headers, or bodies; `@` variable declarations remain static. Response bodies over 1 MiB cannot be used for body references. Response references are not available when running a single request under the caret.
 - Public `http-client.env.json` and private `http-client.private.env.json` files provide scalar values. The selected environment is remembered per request file; use **Tools | Select HTTP Environment** to switch it. The different-environment gutter option does not change the remembered environment. Only the environment name is stored, not its values. Private values override public values, and file variables override environment values. The closest matching file of each kind from the request directory up to the project root is used.
 
-Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything. Header substitutions containing line breaks are rejected. Dynamic/system variables, JSONPath, per-request/script variables, relative URLs, external body files, scripting, and WebSocket/GraphQL/gRPC requests are not implemented. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
+Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything; response selectors are checked after their source response arrives and before the dependent request is sent. Header substitutions containing line breaks are rejected. Response-derived values are not included in the dependent request's displayed or saved request details; response previews in history may still contain sensitive data, so review history before sharing. Dynamic/system variables, full JSONPath, script-created variables, relative URLs, external body files, scripting, and WebSocket/GraphQL/gRPC requests are not implemented. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
 
-Parser, variable-resolution, environment-loading, and transport tests include sequential Run All ordering, cancellation preventing later requests, preflight validation, local HTTP requests, and requests routed through an ephemeral test proxy. Requests use IntelliJ's configured proxy selector and IDE-managed credentials for HTTP Basic proxy challenges. Other proxy-authentication schemes, custom IDE trust-store behavior, and binary response handling are not implemented.
+Parser, variable-resolution, environment-loading, and transport tests include response chaining, sequential Run All ordering, cancellation preventing later requests, preflight validation, local HTTP requests, and requests routed through an ephemeral test proxy. Requests use IntelliJ's configured proxy selector and IDE-managed credentials for HTTP Basic proxy challenges. Other proxy-authentication schemes, custom IDE trust-store behavior, and binary response handling are not implemented.
 
 The plugin does not use JetBrains' proprietary HTTP Client APIs or implementation code. It currently claims the `.http` and `.rest` extensions; if another plugin owns either extension, users may need to change the file association in IDE settings.
 

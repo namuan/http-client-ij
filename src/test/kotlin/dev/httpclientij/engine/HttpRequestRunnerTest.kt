@@ -12,6 +12,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -55,6 +56,170 @@ class HttpRequestRunnerTest {
         } finally {
             runner.dispose()
             server.stop(0)
+        }
+    }
+
+    @Test
+    fun chainsEarlierResponseBodyAndHeaderValuesIntoLaterRequests() {
+        val receivedAuthorization = AtomicReference<String?>()
+        val receivedSession = AtomicReference<String?>()
+        val receivedResourceId = AtomicReference<String?>()
+        val receivedBody = AtomicReference<String?>()
+        val receivedQuery = AtomicReference<String?>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/login") { exchange ->
+            exchange.responseHeaders.add("X-Api-Token", "header-secret")
+            val body = """{"data":{"token":"body-secret","items":[{"id":42}]}}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/resource") { exchange ->
+            receivedAuthorization.set(exchange.requestHeaders.getFirst("Authorization"))
+            receivedSession.set(exchange.requestHeaders.getFirst("X-Session"))
+            receivedResourceId.set(exchange.requestHeaders.getFirst("X-Resource-Id"))
+            receivedBody.set(exchange.requestBody.bufferedReader().use { it.readText() })
+            receivedQuery.set(exchange.requestURI.rawQuery)
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        val history = mutableListOf<HttpHistoryRecord>()
+        val runner = HttpRequestRunner(historyRecorder = history::add)
+        try {
+            val source = """### login
+GET http://127.0.0.1:${server.address.port}/login
+### resource
+POST http://127.0.0.1:${server.address.port}/resource?token={{login.response.body.$.data.token}}
+Authorization: Bearer {{login.response.body.$.data.token}}
+X-Session: {{login.response.headers.X-Api-Token}}
+X-Resource-Id: {{login.response.body.$.data.items[0].id}}
+Content-Type: application/json
+
+{"accessToken":"{{login.response.body.$.data.token}}"}
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertEquals("Bearer body-secret", receivedAuthorization.get())
+            assertEquals("header-secret", receivedSession.get())
+            assertEquals("42", receivedResourceId.get())
+            assertEquals("token=body-secret", receivedQuery.get())
+            assertEquals("""{"accessToken":"body-secret"}""" + "\n", receivedBody.get())
+            assertContains(result, "HTTP 200")
+            assertContains(result, "Authorization: [REDACTED]")
+            assertFalse(result.contains("Authorization: Bearer body-secret"))
+            assertEquals(2, history.size)
+            assertEquals(
+                """{"accessToken":"{{login.response.body.$.data.token}}"}""" + "\n",
+                history[1].request.bodyPreview
+            )
+            assertFalse(history[1].request.bodyPreview.orEmpty().contains("body-secret"))
+            assertFalse(history[1].request.headers.any { it.value.contains("header-secret") })
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun rejectsUnknownResponseReferencesBeforeSendingAnyRequest() {
+        val receivedRequestCount = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            receivedRequestCount.incrementAndGet()
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val source = """GET http://127.0.0.1:${server.address.port}/first
+### dependent
+GET http://127.0.0.1:${server.address.port}/second?id={{missing.response.body.$.id}}
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertContains(result, "no requests were sent")
+            assertContains(result, "Unknown named request 'missing'")
+            assertEquals(0, receivedRequestCount.get())
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun rejectsForwardResponseReferencesBeforeSendingAnyRequest() {
+        val receivedRequestCount = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            receivedRequestCount.incrementAndGet()
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val source = """### dependent
+GET http://127.0.0.1:${server.address.port}/dependent?id={{later.response.body.$.id}}
+### later
+GET http://127.0.0.1:${server.address.port}/later
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertContains(result, "no requests were sent")
+            assertContains(result, "must refer to an earlier request")
+            assertEquals(0, receivedRequestCount.get())
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun unresolvedResponseSelectorPreventsDependentRequestFromBeingSent() {
+        val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            receivedPaths += exchange.requestURI.path
+            val body = if (exchange.requestURI.path == "/first") "{\"user\":{}}".toByteArray() else ByteArray(0)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val source = """### first
+GET http://127.0.0.1:${server.address.port}/first
+### dependent
+GET http://127.0.0.1:${server.address.port}/second?id={{first.response.body.$.user.id}}
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertEquals(listOf("/first"), receivedPaths)
+            assertContains(result, "Response selector '$.user.id' was not found")
+            assertContains(result, "dependent request was not sent")
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun rejectsResponseReferencesWhenRunningOnlyOneRequest() {
+        val source = """### dependent
+GET http://example.test/?id={{first.response.body.$.id}}
+"""
+        val runner = HttpRequestRunner()
+        try {
+            val result = runner.executeAt(source, source.indexOf("GET")) {}
+
+            assertContains(result, "only available when running the whole file")
+        } finally {
+            runner.dispose()
         }
     }
 

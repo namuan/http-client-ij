@@ -4,6 +4,11 @@ import dev.httpclientij.core.FileVariableParseResult
 import dev.httpclientij.core.HttpRequest
 import dev.httpclientij.core.HttpRequestParser
 import dev.httpclientij.core.HttpVariableResolver
+import dev.httpclientij.core.HttpResponseReferencesResult
+import dev.httpclientij.core.HttpResponseVariableData
+import dev.httpclientij.core.HttpResponseVariableReference
+import dev.httpclientij.core.HttpResponseVariableResolver
+import dev.httpclientij.core.HttpResponseVariableValueResult
 import dev.httpclientij.core.RequestParseResult
 import dev.httpclientij.core.VariableResolutionResult
 import okhttp3.Call
@@ -21,7 +26,12 @@ class HttpRequestRunner(
     private val activeSession = AtomicReference<Session?>()
 
     fun execute(requests: List<HttpRequest>, progressHandler: (String) -> Unit): String =
-        withSession { session -> executeRequests(session, requests, progressHandler) }
+        withSession { session ->
+            when (val plan = planRequests(requests, emptyMap(), emptyMap())) {
+                is RequestPlanResult.Failure -> plan.message
+                is RequestPlanResult.Success -> executeRequests(session, requests, emptyMap(), emptyMap(), plan.plan, progressHandler)
+            }
+        }
 
     fun executeAt(source: String, offset: Int, progressHandler: (String) -> Unit): String =
         executeAt(source, offset, null, null, null, progressHandler)
@@ -37,6 +47,12 @@ class HttpRequestRunner(
         when (val parsed = HttpRequestParser.parseAt(source, offset)) {
             is RequestParseResult.Failure -> "Cannot run request\n${parsed.message}"
             is RequestParseResult.Success -> {
+                when (val references = HttpResponseVariableResolver.references(parsed.request)) {
+                    is HttpResponseReferencesResult.Failure -> return@withSession "Cannot run request\n${references.message}"
+                    is HttpResponseReferencesResult.Success -> if (references.references.isNotEmpty()) {
+                        return@withSession "Cannot run request\nResponse references are only available when running the whole file."
+                    }
+                }
                 val fileVariables = HttpVariableResolver.parseFileVariables(source)
                 if (fileVariables is FileVariableParseResult.Failure) {
                     "Cannot run request\n${fileVariables.message}\nSource offset: ${fileVariables.offset}"
@@ -47,7 +63,20 @@ class HttpRequestRunner(
                             val variables = (fileVariables as FileVariableParseResult.Success).variables
                             when (val resolved = HttpVariableResolver.resolve(parsed.request, environment.variables, variables)) {
                                 is VariableResolutionResult.Failure -> "Cannot run request\n${resolved.message}"
-                                is VariableResolutionResult.Success -> executeRequests(session, listOf(resolved.request), progressHandler)
+                                is VariableResolutionResult.Success -> {
+                                    val requests = listOf(resolved.request)
+                                    when (val plan = planRequests(requests, emptyMap(), emptyMap())) {
+                                        is RequestPlanResult.Failure -> "Cannot run request\n${plan.message.substringAfter('\n')}"
+                                        is RequestPlanResult.Success -> executeRequests(
+                                            session,
+                                            requests,
+                                            emptyMap(),
+                                            emptyMap(),
+                                            plan.plan,
+                                            progressHandler
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -82,14 +111,10 @@ class HttpRequestRunner(
         val environmentValues = (environment as EnvironmentVariablesResult.Success).variables
         val fileValues = (fileVariables as FileVariableParseResult.Success).variables
         val requests = results.filterIsInstance<RequestParseResult.Success>().map { it.request }
-        val resolvedRequests = mutableListOf<HttpRequest>()
-        for ((index, request) in requests.withIndex()) {
-            when (val resolved = HttpVariableResolver.resolve(request, environmentValues, fileValues)) {
-                is VariableResolutionResult.Failure -> return@withSession "Cannot run file; no requests were sent.\nRequest ${index + 1}: ${resolved.message}"
-                is VariableResolutionResult.Success -> resolvedRequests += resolved.request
-            }
+        when (val plan = planRequests(requests, environmentValues, fileValues)) {
+            is RequestPlanResult.Failure -> plan.message
+            is RequestPlanResult.Success -> executeRequests(session, requests, environmentValues, fileValues, plan.plan, progressHandler)
         }
-        executeRequests(session, resolvedRequests, progressHandler)
     }
 
     fun cancel() {
@@ -114,6 +139,63 @@ class HttpRequestRunner(
         environmentLoader.loadVariables(environmentName, requestFilePath, projectRoot)
     }
 
+    private fun planRequests(
+        requests: List<HttpRequest>,
+        environmentVariables: Map<String, String>,
+        fileVariables: Map<String, String>
+    ): RequestPlanResult {
+        val referencesByIndex = mutableListOf<List<HttpResponseVariableReference>>()
+        for ((index, request) in requests.withIndex()) {
+            when (val references = HttpResponseVariableResolver.references(request)) {
+                is HttpResponseReferencesResult.Failure -> return RequestPlanResult.Failure(
+                    "Cannot run file; no requests were sent.\nRequest ${index + 1}: ${references.message}"
+                )
+                is HttpResponseReferencesResult.Success -> referencesByIndex += references.references
+            }
+        }
+        for ((index, references) in referencesByIndex.withIndex()) {
+            for (reference in references) {
+                val matches = requests.withIndex().filter { it.value.name == reference.requestName }
+                if (matches.isEmpty()) {
+                    return RequestPlanResult.Failure(
+                        "Cannot run file; no requests were sent.\nRequest ${index + 1}: Unknown named request '${reference.requestName}'."
+                    )
+                }
+                if (matches.size > 1) {
+                    return RequestPlanResult.Failure(
+                        "Cannot run file; no requests were sent.\nRequest ${index + 1}: Request name '${reference.requestName}' is ambiguous."
+                    )
+                }
+                if (matches.single().index >= index) {
+                    return RequestPlanResult.Failure(
+                        "Cannot run file; no requests were sent.\nRequest ${index + 1}: Response reference '${reference.requestName}' must refer to an earlier request."
+                    )
+                }
+            }
+        }
+        for ((index, request) in requests.withIndex()) {
+            val responseValues = referencesByIndex[index].associate { reference ->
+                val wholeUrl = request.url.startsWith("{{${reference.expression}}}")
+                reference.expression to if (wholeUrl) "https://example.test" else "response-value"
+            }
+            when (val resolved = HttpVariableResolver.resolve(request, environmentVariables, fileVariables, responseValues)) {
+                is VariableResolutionResult.Failure -> return RequestPlanResult.Failure(
+                    "Cannot run file; no requests were sent.\nRequest ${index + 1}: ${resolved.message}"
+                )
+                is VariableResolutionResult.Success -> Unit
+            }
+        }
+        val lastReferenceIndex = mutableMapOf<String, Int>()
+        val bodyReferences = mutableSetOf<String>()
+        for ((index, references) in referencesByIndex.withIndex()) {
+            references.forEach { reference ->
+                lastReferenceIndex[reference.requestName] = index
+                if (reference.source == HttpResponseVariableReference.Source.BODY) bodyReferences += reference.requestName
+            }
+        }
+        return RequestPlanResult.Success(RequestPlan(referencesByIndex, lastReferenceIndex, bodyReferences))
+    }
+
     private fun withSession(operation: (Session) -> String): String {
         val session = Session()
         if (!activeSession.compareAndSet(null, session)) {
@@ -129,9 +211,13 @@ class HttpRequestRunner(
     private fun executeRequests(
         session: Session,
         requests: List<HttpRequest>,
+        environmentVariables: Map<String, String>,
+        fileVariables: Map<String, String>,
+        plan: RequestPlan,
         progressHandler: (String) -> Unit
     ): String {
         val output = StringBuilder()
+        val responseDataByName = mutableMapOf<String, HttpResponseVariableData>()
         if (requests.isEmpty()) return "No HTTP requests to run."
         for ((index, request) in requests.withIndex()) {
             if (session.cancelled.get()) {
@@ -139,9 +225,51 @@ class HttpRequestRunner(
                 progressHandler(output.toString())
                 return output.toString()
             }
-            val requestSnapshot = transport.requestSnapshot(request)
+            val references = plan.referencesByIndex[index]
+            val resolvedResponseValues = linkedMapOf<String, String>()
+            for (reference in references) {
+                val data = responseDataByName[reference.requestName]
+                    ?: return appendPreparationFailure(
+                        output,
+                        index,
+                        requests.size,
+                        request,
+                        "Response from '${reference.requestName}' is unavailable; the dependent request was not sent.",
+                        progressHandler
+                    )
+                when (val value = HttpResponseVariableResolver.resolve(reference, data)) {
+                    is HttpResponseVariableValueResult.Failure -> return appendPreparationFailure(
+                        output,
+                        index,
+                        requests.size,
+                        request,
+                        "${value.message} The dependent request was not sent.",
+                        progressHandler
+                    )
+                    is HttpResponseVariableValueResult.Success -> resolvedResponseValues[reference.expression] = value.value
+                }
+            }
+            plan.lastReferenceIndex.filterValues { it == index }.keys.forEach { responseDataByName.remove(it) }
+            val resolvedRequest = when (val resolved = HttpVariableResolver.resolve(
+                request,
+                environmentVariables,
+                fileVariables,
+                resolvedResponseValues
+            )) {
+                is VariableResolutionResult.Failure -> return appendPreparationFailure(
+                    output,
+                    index,
+                    requests.size,
+                    request,
+                    "${resolved.message} The dependent request was not sent.",
+                    progressHandler
+                )
+                is VariableResolutionResult.Success -> resolved.request
+            }
+            val displayRequest = if (references.isEmpty()) resolvedRequest else request
+            val requestSnapshot = transport.requestSnapshot(displayRequest)
             val requestDetails = transport.formatRequest(requestSnapshot)
-            val call = runCatching { transport.newCall(request) }.getOrElse { failure ->
+            val call = runCatching { transport.newCall(resolvedRequest) }.getOrElse { failure ->
                 val message = "Cannot prepare request: ${failure.javaClass.simpleName}"
                 recordHistory(requestSnapshot, null, message)
                 val result = formatExchange(requestDetails, "RESPONSE\n------\n$message")
@@ -153,11 +281,19 @@ class HttpRequestRunner(
             if (session.cancelled.get()) call.cancel()
             val started = System.nanoTime()
             var failureMessage: String? = null
+            var capturedResponseData: Pair<String, HttpResponseVariableData>? = null
             val response = try {
                 call.execute().use { result ->
                     val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                     transport.responseSnapshot(result, elapsedMillis).also {
                         recordHistory(requestSnapshot, it, null)
+                        val requestName = request.name
+                        if (requestName != null && plan.lastReferenceIndex[requestName]?.let { it > index } == true) {
+                            capturedResponseData = requestName to transport.responseVariableData(
+                                result,
+                                requestName in plan.bodyReferenceNames
+                            )
+                        }
                     }
                 }
             } catch (failure: Exception) {
@@ -171,6 +307,7 @@ class HttpRequestRunner(
             } finally {
                 session.activeCall.compareAndSet(call, null)
             }
+            capturedResponseData?.let { (name, data) -> responseDataByName[name] = data }
             val responseDetails = response?.let(transport::formatResponse)
                 ?: "RESPONSE\n------\n${failureMessage.orEmpty()}"
             val result = formatExchange(requestDetails, responseDetails)
@@ -183,6 +320,10 @@ class HttpRequestRunner(
                 return output.toString()
             }
             if (responseDetails.startsWith("RESPONSE\n------\nRequest failed:")) {
+                if (index + 1 < requests.size) {
+                    output.append("Remaining requests were not run because the response was unavailable.\n")
+                    progressHandler(output.toString())
+                }
                 return output.toString()
             }
         }
@@ -224,9 +365,35 @@ class HttpRequestRunner(
         return true
     }
 
+    private fun appendPreparationFailure(
+        output: StringBuilder,
+        index: Int,
+        total: Int,
+        request: HttpRequest,
+        message: String,
+        progressHandler: (String) -> Unit
+    ): String {
+        val requestDetails = transport.formatRequest(transport.requestSnapshot(request))
+        val result = formatExchange(requestDetails, "RESPONSE\n------\nCannot prepare request: $message")
+        appendResult(output, index, total, request.name, result)
+        progressHandler(output.toString())
+        return output.toString()
+    }
+
     private fun appendCancellation(output: StringBuilder) {
         if (output.isNotEmpty()) output.append('\n')
         output.append("Execution cancelled. Remaining requests were not run.")
+    }
+
+    private data class RequestPlan(
+        val referencesByIndex: List<List<HttpResponseVariableReference>>,
+        val lastReferenceIndex: Map<String, Int>,
+        val bodyReferenceNames: Set<String>
+    )
+
+    private sealed interface RequestPlanResult {
+        data class Success(val plan: RequestPlan) : RequestPlanResult
+        data class Failure(val message: String) : RequestPlanResult
     }
 
     private class Session {

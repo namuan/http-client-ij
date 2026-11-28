@@ -1,6 +1,8 @@
 package dev.httpclientij.engine
 
+import dev.httpclientij.core.HttpHeader
 import dev.httpclientij.core.HttpRequest
+import dev.httpclientij.core.HttpResponseVariableData
 import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -96,6 +98,18 @@ class HttpTransport(
         )
     }
 
+    internal fun responseVariableData(response: Response, includeBody: Boolean): HttpResponseVariableData {
+        val headers = response.headers.map { HttpHeader(it.first, it.second) }
+        if (!includeBody) return HttpResponseVariableData(headers, null, false)
+        val source = response.body?.source() ?: return HttpResponseVariableData(headers, null, false)
+        val capturedBody = runCatching {
+            source.request(RESPONSE_VARIABLE_BODY_LIMIT + 1L)
+            val tooLarge = source.buffer.size > RESPONSE_VARIABLE_BODY_LIMIT
+            (if (tooLarge) null else source.buffer.clone().readUtf8()) to tooLarge
+        }.getOrNull() ?: return HttpResponseVariableData(headers, null, false)
+        return HttpResponseVariableData(headers, capturedBody.first, capturedBody.second)
+    }
+
     fun formatResponse(response: Response, elapsedMillis: Long): String =
         formatResponse(responseSnapshot(response, elapsedMillis))
 
@@ -123,6 +137,7 @@ class HttpTransport(
     private companion object {
         const val PREVIEW_LIMIT = 4096
         const val REQUEST_BODY_PREVIEW_LIMIT = 4096
+        const val RESPONSE_VARIABLE_BODY_LIMIT = 1_048_576L
         val sensitiveHeaderMarkers = listOf("authorization", "cookie", "token", "secret", "password", "api-key", "api_key", "apikey", "credential")
         val methodsRequiringBody = setOf("POST", "PUT", "PATCH", "PROPPATCH", "REPORT")
     }

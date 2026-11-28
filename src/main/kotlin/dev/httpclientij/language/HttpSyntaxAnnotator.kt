@@ -200,6 +200,6 @@ class HttpSyntaxAnnotator : Annotator {
     private companion object {
         val requestLinePattern = Regex("""^([!#$%&'*+.^_`|~0-9A-Za-z-]+)[ \t]+(\S+)(?:[ \t]+(HTTP/1\.1))?$""")
         val fileVariablePattern = Regex("""^[ \t]*@([A-Za-z0-9_.-]+)[ \t]*=[ \t]*(.*)$""")
-        val variableReferencePattern = Regex("""\{\{[A-Za-z0-9_.-]+(?:}})?""")
+        val variableReferencePattern = Regex("""\{\{[^{}\s]+(?:}})?""")
     }
 }

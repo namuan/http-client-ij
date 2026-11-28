@@ -66,39 +66,53 @@ object HttpVariableResolver {
     fun resolve(
         request: HttpRequest,
         environmentVariables: Map<String, String>,
-        fileVariables: Map<String, String>
+        fileVariables: Map<String, String>,
+        responseVariables: Map<String, String> = emptyMap()
     ): VariableResolutionResult {
         val variables = environmentVariables + fileVariables
         return try {
-            val url = substitute(request.url, variables, emptyList())
+            val url = substitute(request.url, variables, responseVariables, emptyList())
             val uri = runCatching { URI(url) }.getOrNull()
             if (uri == null || uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https") || uri.host.isNullOrBlank()) {
                 throw ResolutionFailure("Variable resolution produced an invalid HTTP URL.")
             }
             val headers = request.headers.map { header ->
-                val value = substitute(header.value, variables, emptyList())
+                val value = substitute(header.value, variables, responseVariables, emptyList())
                 if ('\r' in value || '\n' in value) {
                     throw ResolutionFailure("Variable resolution introduced a line break in a header.")
                 }
                 header.copy(value = value)
             }
-            val body = request.body?.let { substitute(it, variables, emptyList()) }
+            val body = request.body?.let { substitute(it, variables, responseVariables, emptyList()) }
             VariableResolutionResult.Success(request.copy(url = url, headers = headers, body = body))
         } catch (failure: ResolutionFailure) {
             VariableResolutionResult.Failure(failure.message ?: "Variable resolution failed.")
         }
     }
 
-    private fun substitute(value: String, variables: Map<String, String>, chain: List<String>): String {
+    private fun substitute(
+        value: String,
+        variables: Map<String, String>,
+        responseVariables: Map<String, String>,
+        chain: List<String>
+    ): String {
         val output = StringBuilder()
         var cursor = 0
         for (match in placeholderPattern.findAll(value)) {
             output.append(value, cursor, match.range.first)
             val name = match.groupValues[1]
-            if (!variableNamePattern.matches(name)) {
-                throw ResolutionFailure("Invalid variable reference.")
+            when (val responseReference = HttpResponseVariableResolver.parse(name)) {
+                is HttpResponseVariableReferenceResult.Failure -> throw ResolutionFailure(responseReference.message)
+                is HttpResponseVariableReferenceResult.Success -> {
+                    output.append(responseVariables[name] ?: throw ResolutionFailure("Unresolved response reference: {{$name}}"))
+                }
+                HttpResponseVariableReferenceResult.NotReference -> {
+                    if (!variableNamePattern.matches(name)) {
+                        throw ResolutionFailure("Invalid variable reference.")
+                    }
+                    output.append(resolveVariable(name, variables, responseVariables, chain))
+                }
             }
-            output.append(resolveVariable(name, variables, chain))
             cursor = match.range.last + 1
         }
         output.append(value, cursor, value.length)
@@ -109,10 +123,15 @@ object HttpVariableResolver {
         return resolved
     }
 
-    private fun resolveVariable(name: String, variables: Map<String, String>, chain: List<String>): String {
+    private fun resolveVariable(
+        name: String,
+        variables: Map<String, String>,
+        responseVariables: Map<String, String>,
+        chain: List<String>
+    ): String {
         if (name in chain) throw ResolutionFailure("Circular variable reference: ${chain.plus(name).joinToString(" → ")}")
         val value = variables[name] ?: throw ResolutionFailure("Unresolved variable: $name")
-        return substitute(value, variables, chain + name)
+        return substitute(value, variables, responseVariables, chain + name)
     }
 
     private class ResolutionFailure(message: String) : RuntimeException(message)
