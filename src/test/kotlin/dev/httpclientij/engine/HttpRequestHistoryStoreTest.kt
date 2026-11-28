@@ -33,6 +33,21 @@ class HttpRequestHistoryStoreTest {
     }
 
     @Test
+    fun loadsNewestRecordsAndSkipsMalformedFiles() {
+        val store = HttpRequestHistoryStore(tempDirectory)
+        store.save(sampleRecord("2026-01-02T03:04:05Z"))
+        store.save(sampleRecord("2026-01-02T03:04:06Z"))
+        Files.writeString(store.directory().resolve("broken.json"), "{")
+
+        val entries = store.load()
+
+        assertEquals(2, entries.size)
+        assertEquals("2026-01-02T03:04:06Z", entries.first().record.recordedAt)
+        assertEquals("POST", entries.first().record.request.method)
+        assertEquals(201, entries.first().record.response?.statusCode)
+    }
+
+    @Test
     fun keepsOnlyConfiguredNumberOfHistoryFiles() {
         val store = HttpRequestHistoryStore(tempDirectory, maxFiles = 2)
 

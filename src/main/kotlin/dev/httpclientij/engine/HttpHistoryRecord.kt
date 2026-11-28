@@ -1,6 +1,9 @@
 package dev.httpclientij.engine
 
 import dev.httpclientij.core.HttpResponseAssertionResult
+import java.nio.file.Path
+
+data class HttpHistoryEntry(val path: Path, val record: HttpHistoryRecord)
 
 data class HttpHistoryRecord(
     val schemaVersion: Int = 2,

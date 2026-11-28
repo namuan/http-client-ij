@@ -45,6 +45,34 @@ class HttpRequestHistoryStore(
 
     fun directory(): Path = historyDirectory
 
+    fun load(): List<HttpHistoryEntry> {
+        if (!Files.isDirectory(historyDirectory)) return emptyList()
+        val files = Files.list(historyDirectory).use { paths ->
+            paths.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".json") }
+                .toList()
+        }
+        return files.sortedByDescending { it.fileName.toString() }.mapNotNull { path ->
+            runCatching {
+                val record = gson.fromJson(Files.readString(path), HttpHistoryRecord::class.java)
+                if (record.recordedAt.isBlank() || record.request.method.isBlank() || record.request.url.isBlank()) {
+                    null
+                } else {
+                    HttpHistoryEntry(
+                        path,
+                        record.copy(
+                            request = record.request.copy(headers = record.request.headers.orEmpty()),
+                            response = record.response?.copy(
+                                headers = record.response.headers.orEmpty(),
+                                bodyPreview = record.response.bodyPreview ?: ""
+                            ),
+                            assertions = record.assertions.orEmpty()
+                        )
+                    )
+                }
+            }.getOrNull()
+        }
+    }
+
     private fun pruneHistory() {
         val files = Files.list(historyDirectory).use { paths ->
             paths.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".json") }

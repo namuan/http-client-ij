@@ -55,6 +55,15 @@ class HttpExecutionService(private val project: Project) : Disposable {
         }
     }
 
+    fun loadHistory(resultHandler: (List<HttpHistoryEntry>) -> Unit) {
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val entries = runCatching { historyStore?.load().orEmpty() }
+                .onFailure { logger.warn("Unable to read HTTP request history.", it) }
+                .getOrDefault(emptyList())
+            publish({ resultHandler(entries) })
+        }
+    }
+
     fun cancel() {
         runner.cancel()
     }

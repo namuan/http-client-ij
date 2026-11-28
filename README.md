@@ -17,11 +17,24 @@ Run `./gradlew test buildPlugin verifyPlugin` to run tests, create the plugin ZI
 
 ## Run a request
 
-Open a `.http` or `.rest` file, place the caret anywhere within a request, and choose **Tools | Run HTTP Request Under Caret**. You can also click a request's gutter icon and choose **Run Request** (using the saved environment or selecting one to remember) or **Run Request in a different environment** (choose an environment for this request only; the saved choice is unchanged). To execute the whole file, choose **Tools | Run All HTTP Requests in File**. Run All validates the complete file before sending anything, then runs requests sequentially and stops on cancellation or a transport/preparation error. Assertion failures are reported but do not prevent later requests from running. HTTP error statuses are still displayed as responses. Results appear in the **HTTP Client** tool window. Each execution groups request details with the response status, headers, and body preview. Credential-like request and response headers are redacted; request body output is limited to 4096 characters, and response-derived values are withheld from dependent request details. Each executed request/response is also saved as a standalone pretty-printed JSON file under `.idea/http-client-ij/history/`; new records use `schemaVersion: 2` and include `recordedAt`, `request`, `response` or `error`, and assertion results, while existing version 1 records remain unchanged; Run All writes one file per request, and the latest 100 files are retained. History files can contain response-body previews and other sensitive data; dependent requests retain response-reference templates rather than extracted values, so review history before sharing. Choose **Tools | Cancel HTTP Request** to cancel the active request in that project.
+Open a `.http` or `.rest` file, place the caret anywhere within a request, and choose **Tools | Run HTTP Request Under Caret**. You can also click a request's gutter icon and choose **Run Request** (using the saved environment or selecting one to remember) or **Run Request in a different environment** (choose an environment for this request only; the saved choice is unchanged). To execute the whole file, choose **Tools | Run All HTTP Requests in File**. Run All validates the complete file before sending anything, then runs requests sequentially and stops on cancellation or a transport/preparation error. Assertion failures are reported but do not prevent later requests from running. HTTP error statuses are still displayed as responses. Results appear in the **HTTP Client** tool window. Each execution groups request details with the response status, headers, and body preview. Credential-like request and response headers are redacted; request body output is limited to 4096 characters, and response-derived values are withheld from dependent request details. Each executed request/response is also saved as a standalone pretty-printed JSON file under `.idea/http-client-ij/history/`; new records use `schemaVersion: 2` and include `recordedAt`, `request`, `response` or `error`, and assertion results, while existing version 1 records remain unchanged; Run All writes one file per request, and the latest 100 files are retained. Open the **History** tab in the **HTTP Client** tool window to search records and inspect a saved request/response. History files can contain response-body previews and other sensitive data; dependent requests retain response-reference templates rather than extracted values, so review history before sharing. Choose **Tools | Cancel HTTP Request** to cancel the active request in that project.
 
 ## Try it with JSONPlaceholder
 
-Create a project-root `http-client.env.json` with the environments below, then create `jsonplaceholder.http` and paste this complete sample. Select **live** with **Tools | Select HTTP Environment** and choose **Tools | Run All HTTP Requests in File**. Choose **dev** to target a local API server listening on port 8080.
+Create this project-root `http-client.env.json`:
+
+```json
+{
+  "dev": {
+    "host": "http://127.0.0.1:8080"
+  },
+  "live": {
+    "host": "https://jsonplaceholder.typicode.com"
+  }
+}
+```
+
+Select **live** with **Tools | Select HTTP Environment** for JSONPlaceholder, or **dev** for a local API server on port 8080. The sample's `@baseUrl` resolves to the selected environment's `host`; `@postId` is a file variable. Then create `jsonplaceholder.http`, paste the complete sample below, and choose **Tools | Run All HTTP Requests in File**.
 
 ```http
 @baseUrl = {{host}}
@@ -99,7 +112,7 @@ query CountryByCode($code: ID!) {
 }
 ```
 
-`commentsForPost` uses the `id` from `getPost`'s JSON response; `getAuthorFromCreatedPost` uses the `userId` returned by `createPost`. These response references require running the whole file. The assertions on `getPost` demonstrate status, header, and JSON-body checks. The dynamic UUID in `createPost` is refreshed on each run. JSONPlaceholder simulates writes, so the POST, PUT, PATCH, and DELETE examples do not change its data. The `countriesGraph` request uses the public Countries GraphQL API; you can also try it in [Apollo Sandbox](https://studio.apollographql.com/sandbox/explorer?endpoint=https%3A%2F%2Fcountries.trevorblades.com%2F) with operation variables `{"code":"US"}`. Request/response details and history files are available in the **HTTP Client** tool window and `.idea/http-client-ij/history/`.
+`commentsForPost` uses the `id` from `getPost`'s JSON response; `getAuthorFromCreatedPost` uses the `userId` returned by `createPost`. These response references require running the whole file. The assertions on `getPost` demonstrate status, header, and JSON-body checks. The dynamic UUID in `createPost` is refreshed on each run. JSONPlaceholder simulates writes, so the POST, PUT, PATCH, and DELETE examples do not change its data.
 
 ### Try response assertions
 
@@ -154,23 +167,6 @@ Content-Type: application/json
 }
 ```
 
-### Try environment selection
-
-The sample file's `@baseUrl = {{host}}` resolves `host` from the selected environment. Create a project-root `http-client.env.json`:
-
-```json
-{
-  "dev": {
-    "host": "http://127.0.0.1:8080"
-  },
-  "live": {
-    "host": "https://jsonplaceholder.typicode.com"
-  }
-}
-```
-
-Choose **Tools | Select HTTP Environment**, select `live` for JSONPlaceholder or `dev` for a local API server, then run the file. The file-level `@postId` remains `1`; `@baseUrl` references the environment's `host` value.
-
 Supported syntax is intentionally small:
 
 - Requests use an absolute `http://` or `https://` URL and a valid HTTP method token.
@@ -186,7 +182,7 @@ Supported syntax is intentionally small:
 
 ### GraphQL over HTTP
 
-The `countriesGraph` request above uses a raw GraphQL document with variables and an operation name. The plugin sends it as an HTTP POST with a JSON body, sets `Content-Type` to `application/json` and defaults `Accept` to `application/graphql-response+json, application/json`. Its `X-GraphQL-Variables` and `X-GraphQL-Operation-Name` metadata headers are converted to standard GraphQL request fields and are not sent to the server. Try the same request interactively in [Apollo Sandbox](https://studio.apollographql.com/sandbox/explorer?endpoint=https%3A%2F%2Fcountries.trevorblades.com%2F) with operation variables `{"code":"US"}`.
+The `countriesGraph` request above uses a raw GraphQL document with variables and an operation name. It is sent as an HTTP POST with a JSON body and `Content-Type: application/json`; `Accept` defaults to `application/graphql-response+json, application/json`. The `X-GraphQL-Variables` and `X-GraphQL-Operation-Name` metadata headers become standard GraphQL request fields and are not sent to the server. For interactive testing, open the endpoint in [Apollo Sandbox](https://studio.apollographql.com/sandbox/explorer?endpoint=https%3A%2F%2Fcountries.trevorblades.com%2F) and use operation variables `{"code":"US"}`.
 
 Alternatively, use a standard JSON GraphQL request envelope as the body, with `query` and optional `variables` and `operationName` fields. Both forms use the existing file, environment, dynamic, and response variable resolution. Completion includes the `GRAPHQL` request method and `query`/`mutation` operation keywords; schema-aware completion, schema introspection tooling, and subscriptions are out of scope.
 
