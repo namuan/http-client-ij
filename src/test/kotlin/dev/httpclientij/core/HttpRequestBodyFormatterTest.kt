@@ -54,6 +54,79 @@ class HttpRequestBodyFormatterTest {
     }
 
     @Test
+    fun formatsXmlWithoutChangingMixedContentNamespacesOrCdata() {
+        val source = "POST https://example.test/\nContent-Type: application/xml; charset=utf-8\n\n<x:root xmlns:x=\"urn:test\"><x:item x:id=\"a\">value</x:item><p>Hello <b>world</b>!</p><raw><![CDATA[<tag>&raw]]></raw></x:root>"
+
+        val result = assertIs<HttpBodyFormatResult.Formatted>(
+            HttpRequestBodyFormatter.formatAt(source, source.indexOf("<x:root"))
+        )
+
+        assertTrue(result.body.contains("xmlns:x=\"urn:test\""))
+        assertTrue(result.body.contains("\n  <x:item"))
+        assertTrue(result.body.contains("Hello <b>world</b>!"), result.body)
+        assertTrue(result.body.contains("<![CDATA[<tag>&raw]]>"))
+    }
+
+    @Test
+    fun formatsXmlMediaTypesAndSkipsMalformedOrUnsupportedBodies() {
+        val source = """POST https://example.test/one
+Content-Type: text/xml; charset=utf-8
+
+<one><child>value</child></one>
+### vendor
+POST https://example.test/two
+Content-Type: application/problem+xml; version=1
+
+<problem><title>Failure</title></problem>
+### malformed
+POST https://example.test/three
+Content-Type: application/xml
+
+<broken>
+### plain
+POST https://example.test/four
+Content-Type: text/plain
+
+<plain><child/></plain>"""
+
+        val replacements = HttpRequestBodyFormatter.formatAll(source)
+        val formatted = replacements.asReversed().fold(source) { text, replacement ->
+            text.replaceRange(replacement.startOffset, replacement.endOffset, replacement.body)
+        }
+
+        assertEquals(2, replacements.size)
+        assertTrue(formatted.contains("Content-Type: text/xml; charset=utf-8\n\n<one>\n  <child>value</child>\n</one>"))
+        assertTrue(formatted.contains("Content-Type: application/problem+xml; version=1\n\n<problem>"))
+        assertTrue(formatted.contains("Content-Type: application/xml\n\n<broken>"))
+        assertTrue(formatted.contains("Content-Type: text/plain\n\n<plain><child/></plain>"))
+    }
+
+    @Test
+    fun preservesXmlDeclarationSpaceRulesAndCharacterReferences() {
+        val source = """POST https://example.test/
+Content-Type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?><root xml:space="preserve"><child>before&#13;after</child><child>two</child></root>"""
+
+        val result = assertIs<HttpBodyFormatResult.Formatted>(
+            HttpRequestBodyFormatter.formatAt(source, source.indexOf("<root"))
+        )
+
+        assertTrue(result.body.startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"))
+        assertTrue(result.body.contains("<root xml:space=\"preserve\"><child>before&#13;after</child><child>two</child></root>"))
+    }
+
+    @Test
+    fun formatsXmlWithTabIndentation() {
+        val source = "POST https://example.test/\nContent-Type: application/xml\n\n<root><child><leaf/></child></root>"
+
+        val result = HttpRequestBodyFormatter.formatAll(source, indentUnit = "\t").single()
+
+        assertTrue(result.body.contains("\n\t<child>"))
+        assertTrue(result.body.contains("\n\t\t<leaf/>"))
+    }
+
+    @Test
     fun leavesInvalidJsonAndUnsupportedContentTypesUnchanged() {
         val invalidJson = "POST https://example.test/\nContent-Type: application/json\n\n{bad}"
         val plainText = "POST https://example.test/\nContent-Type: text/plain\n\nhello"

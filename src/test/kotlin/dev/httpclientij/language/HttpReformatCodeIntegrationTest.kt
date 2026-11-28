@@ -69,6 +69,67 @@ Content-Type: application/problem+json; charset=utf-8
         assertEquals(expected, file.text)
     }
 
+    fun testReformatCodeFormatsXmlAndLeavesMalformedOrUnsupportedBodiesAlone() {
+        val source = """POST https://example.test/xml
+Content-Type: application/xml; charset=utf-8
+
+<root xmlns="urn:test"><item>value</item><p>Hello <b>world</b>!</p></root>
+### vendor
+POST https://example.test/vendor
+Content-Type: application/problem+xml; profile=problem
+
+<problem><title>Failure</title></problem>
+### malformed
+POST https://example.test/malformed
+Content-Type: text/xml
+
+<broken>
+### plain
+POST https://example.test/plain
+Content-Type: text/plain
+
+<plain><child/></plain>"""
+        val expected = """POST https://example.test/xml
+Content-Type: application/xml; charset=utf-8
+
+<root xmlns="urn:test">
+    <item>value</item>
+    <p>Hello <b>world</b>!</p>
+</root>
+### vendor
+POST https://example.test/vendor
+Content-Type: application/problem+xml; profile=problem
+
+<problem>
+    <title>Failure</title>
+</problem>
+### malformed
+POST https://example.test/malformed
+Content-Type: text/xml
+
+<broken>
+### plain
+POST https://example.test/plain
+Content-Type: text/plain
+
+<plain><child/></plain>"""
+        val file = myFixture.configureByText("xml.http", source)
+        val indentOptions = CodeStyleSettingsManager.getInstance(project).currentSettings.getIndentOptions(file.fileType)
+        val originalIndentSize = indentOptions.INDENT_SIZE
+        indentOptions.INDENT_SIZE = 4
+
+        try {
+            WriteCommandAction.runWriteCommandAction(project) {
+                CodeStyleManager.getInstance(project).reformatText(file, 0, file.textLength)
+            }
+        } finally {
+            indentOptions.INDENT_SIZE = originalIndentSize
+        }
+
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
+        assertEquals(expected, file.text)
+    }
+
     fun testReformatCodeLimitsFormattingToTheRequestedRange() {
         val source = """POST https://example.test/one
 Content-Type: application/json
