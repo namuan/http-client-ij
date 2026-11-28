@@ -21,6 +21,7 @@ class HttpCompletionContributor : CompletionContributor() {
         val source = context.file.text
         val offset = context.editor.caretModel.offset
         val replacementStart = HttpVariableCompletionContextDetector.detect(source, offset)?.replacementStart
+            ?: HttpGraphQlCompletionContextDetector.detect(source, offset)?.replacementStart
             ?: HttpRequestLineCompletionContextDetector.detect(source, offset)?.replacementStart
             ?: when (val completion = HttpHeaderCompletionContextDetector.detect(source, offset)) {
                 is HttpHeaderCompletionContext.HeaderName -> completion.replacementStart
@@ -47,6 +48,11 @@ class HttpCompletionContributor : CompletionContributor() {
                         addVariableNames(file, source, variableContext, result)
                         return
                     }
+                    val graphQlContext = HttpGraphQlCompletionContextDetector.detect(source, parameters.offset)
+                    if (graphQlContext != null) {
+                        addGraphQlOperations(graphQlContext, result)
+                        return
+                    }
                     when (val requestLineContext = HttpRequestLineCompletionContextDetector.detect(source, parameters.offset)) {
                         is HttpRequestLineCompletionContext.Method -> addOpenApiMethods(
                             requestLineContext,
@@ -69,16 +75,26 @@ class HttpCompletionContributor : CompletionContributor() {
         )
     }
 
+    private fun addGraphQlOperations(context: HttpGraphQlCompletionContext, result: CompletionResultSet) {
+        val filtered = result.withPrefixMatcher(context.prefix)
+        listOf("query", "mutation").forEach { operation ->
+            filtered.addElement(
+                LookupElementBuilder.create(operation)
+                    .withTypeText("GraphQL operation")
+            )
+        }
+    }
+
     private fun addOpenApiMethods(
         context: HttpRequestLineCompletionContext.Method,
         operations: List<OpenApiOperation>,
         result: CompletionResultSet
     ) {
         val filtered = result.withPrefixMatcher(context.prefix)
-        operations.map { it.method }.distinct().forEach { method ->
+        (operations.map { it.method } + "GRAPHQL").distinct().forEach { method ->
             filtered.addElement(
                 LookupElementBuilder.create(method)
-                    .withTypeText("OpenAPI method")
+                    .withTypeText(if (method.equals("GRAPHQL", ignoreCase = true)) "GraphQL request" else "OpenAPI method")
             )
         }
     }
@@ -221,6 +237,8 @@ class HttpCompletionContributor : CompletionContributor() {
             "Referer",
             "User-Agent",
             "X-API-Key",
+            "X-GraphQL-Operation-Name",
+            "X-GraphQL-Variables",
             "X-HTTP-Method-Override",
             "X-Request-ID"
         )

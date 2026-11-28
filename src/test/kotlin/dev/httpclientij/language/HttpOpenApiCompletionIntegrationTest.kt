@@ -4,6 +4,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class HttpOpenApiCompletionIntegrationTest : BasePlatformTestCase() {
@@ -29,6 +30,10 @@ class HttpOpenApiCompletionIntegrationTest : BasePlatformTestCase() {
             myFixture.lookupElementStrings.orEmpty().contains("GET"),
             "Completion items: ${myFixture.lookupElementStrings?.toList()}"
         )
+        myFixture.configureByText("graphql-method.http", "GRA<caret>\n")
+        myFixture.completeBasic()
+
+        assertTrue(myFixture.lookupElementStrings.orEmpty().contains("GRAPHQL"))
 
         myFixture.configureByText("paths.http", "GET https://api.example.test/v1/us<caret>")
         myFixture.completeBasic()
@@ -56,5 +61,11 @@ class HttpOpenApiCompletionIntegrationTest : BasePlatformTestCase() {
         val mixedVariables = myFixture.lookupElementStrings.orEmpty()
         assertTrue(mixedVariables.contains("host"))
         assertTrue(mixedVariables.contains("\$uuid"))
+
+        myFixture.configureByText("graphql-query.http", "GRAPHQL https://example.test/graphql\n\nmu<caret>\n")
+        myFixture.completeBasic()
+
+        assertTrue(myFixture.lookupElementStrings.orEmpty().contains("mutation"))
+        assertFalse(myFixture.lookupElementStrings.orEmpty().contains("subscription"))
     }
 }

@@ -8,7 +8,7 @@ object HttpRequestParser {
     private val separatorPattern = Regex("""^\s*###(?:\s+(.*))?\s*$""")
     private val variablePattern = Regex("""\{\{[^{}]*}}""")
     private val fileVariablePattern = Regex("""^[ \t]*@[A-Za-z0-9_.-]+[ \t]*=.*$""")
-    private val specialMethods = setOf("GRAPHQL", "GRPC", "WEBSOCKET")
+    private val specialMethods = setOf("GRPC", "WEBSOCKET")
 
     fun parseAll(source: String): List<RequestParseResult> {
         val sections = segments(source)

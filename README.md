@@ -21,22 +21,32 @@ Open a `.http` or `.rest` file, place the caret anywhere within a request, and c
 
 ## Try it with JSONPlaceholder
 
-Create a file such as `jsonplaceholder.http`, paste this sample, and use **Tools | Run All HTTP Requests in File**. It exercises GET, query parameters, headers, JSON request bodies, file variables, and response chaining:
+Create a project-root `http-client.env.json` with the environments below, then create `jsonplaceholder.http` and paste this complete sample. Select **live** with **Tools | Select HTTP Environment** and choose **Tools | Run All HTTP Requests in File**. Choose **dev** to target a local API server listening on port 8080.
 
 ```http
-@baseUrl = https://jsonplaceholder.typicode.com
+@baseUrl = {{host}}
 @postId = 1
+
+### createPost
+POST {{baseUrl}}/posts
+Accept: application/json
+Content-Type: application/json
+
+{
+    "title": "A sample post about - {{$random.uuid}}",
+    "body": "Created from an IntelliJ HTTP file",
+    "userId": 1
+}
 
 ### getPost
 # @assert status == 200
 # @assert header Content-Type contains application/json
 # @assert json $.id == 1
+# @assert json $.title exists
 GET {{baseUrl}}/posts/{{postId}}
 Accept: application/json
 
 ### commentsForPost
-# @assert status == 200
-# @assert json $[0].postId == 1
 GET {{baseUrl}}/comments?postId={{getPost.response.body.$.id}}
 Accept: application/json
 X-Post-Id: {{getPost.response.body.$.id}}
@@ -45,18 +55,7 @@ X-Post-Id: {{getPost.response.body.$.id}}
 GET {{baseUrl}}/posts?userId=1
 Accept: application/json
 
-### createPost
-# @assert status == 201
-# @assert json $.userId == 1
-POST {{baseUrl}}/posts
-Accept: application/json
-Content-Type: application/json
-
-{"title":"A sample post","body":"Created from an IntelliJ HTTP file","userId":1}
-
 ### getAuthorFromCreatedPost
-# @assert status == 200
-# @assert json $.id == 1
 GET {{baseUrl}}/users/{{createPost.response.body.$.userId}}
 Accept: application/json
 
@@ -65,21 +64,42 @@ PUT {{baseUrl}}/posts/{{postId}}
 Accept: application/json
 Content-Type: application/json
 
-{"id":1,"title":"Updated title","body":"Updated body","userId":1}
+{
+    "id": 1,
+    "title": "Updated title",
+    "body": "Updated body",
+    "userId": 1
+}
 
 ### updatePostTitle
 PATCH {{baseUrl}}/posts/{{postId}}
 Accept: application/json
 Content-Type: application/json
 
-{"title":"Patched title"}
+{
+    "title": "Patched title"
+}
 
 ### deletePost
 DELETE {{baseUrl}}/posts/{{postId}}
 Accept: application/json
+
+### countriesGraph
+@countryCode = US
+
+GRAPHQL https://countries.trevorblades.com/
+X-GraphQL-Variables: {"code":"{{countryCode}}"}
+X-GraphQL-Operation-Name: CountryByCode
+
+query CountryByCode($code: ID!) {
+  country(code: $code) {
+    name
+    capital
+  }
+}
 ```
 
-`commentsForPost` uses the `id` from `getPost`'s JSON response. `getAuthorFromCreatedPost` uses the `userId` returned by `createPost`. These references work when running the whole file; running an individual request that contains a response reference is intentionally unsupported. The `# @assert` comments demonstrate status, header, and JSON-body checks; Run All shows a pass/fail summary after execution. JSONPlaceholder simulates writes rather than persisting them, so the POST, PUT, PATCH, and DELETE examples won't change its data. The compact JSON bodies are also handy for trying **Code | Reformat Code** or **Format HTTP Request Body**. Request and response details, timing, and history files are available after execution in the **HTTP Client** tool window and `.idea/http-client-ij/history/`.
+`commentsForPost` uses the `id` from `getPost`'s JSON response; `getAuthorFromCreatedPost` uses the `userId` returned by `createPost`. These response references require running the whole file. The assertions on `getPost` demonstrate status, header, and JSON-body checks. The dynamic UUID in `createPost` is refreshed on each run. JSONPlaceholder simulates writes, so the POST, PUT, PATCH, and DELETE examples do not change its data. The `countriesGraph` request uses the public Countries GraphQL API; you can also try it in [Apollo Sandbox](https://studio.apollographql.com/sandbox/explorer?endpoint=https%3A%2F%2Fcountries.trevorblades.com%2F) with operation variables `{"code":"US"}`. Request/response details and history files are available in the **HTTP Client** tool window and `.idea/http-client-ij/history/`.
 
 ### Try response assertions
 
@@ -136,22 +156,20 @@ Content-Type: application/json
 
 ### Try environment selection
 
-To supply the base URL and post ID from an environment instead of the file variables above, remove the two `@` declarations from `jsonplaceholder.http` and create a project-root `http-client.env.json`:
+The sample file's `@baseUrl = {{host}}` resolves `host` from the selected environment. Create a project-root `http-client.env.json`:
 
 ```json
 {
-  "post-one": {
-    "baseUrl": "https://jsonplaceholder.typicode.com",
-    "postId": "1"
+  "dev": {
+    "host": "http://127.0.0.1:8080"
   },
-  "post-two": {
-    "baseUrl": "https://jsonplaceholder.typicode.com",
-    "postId": "2"
+  "live": {
+    "host": "https://jsonplaceholder.typicode.com"
   }
 }
 ```
 
-Choose **Tools | Select HTTP Environment**, select `post-one` or `post-two`, then run the file. Switch environments to see the requests using different posts. File variables take precedence over environment values, so the `@baseUrl` and `@postId` declarations must be removed for this example.
+Choose **Tools | Select HTTP Environment**, select `live` for JSONPlaceholder or `dev` for a local API server, then run the file. The file-level `@postId` remains `1`; `@baseUrl` references the environment's `host` value.
 
 Supported syntax is intentionally small:
 
@@ -166,7 +184,13 @@ Supported syntax is intentionally small:
 - File variables use `@name = value` in a request-section preamble and `{{name}}` references in URLs, headers, bodies, and other variable values. They are file-scoped across requests. Named requests can expose earlier responses to later requests in **Run All**: use a simple identifier in the separator (for example, `### login`), then reference JSON values with `{{login.response.body.$.data.token}}` or headers with `{{login.response.headers.X-Auth-Token}}`. Body selectors support `$`, `.property` (letters, digits, underscores, or hyphens), and numeric array indexes such as `$.items[0].id`. References must target a uniquely named earlier request; missing selectors stop the dependent request. Place response references directly in request URLs, headers, or bodies; response references are not evaluated in `@` variable declarations. Response bodies over 1 MiB cannot be used for body references. Response references are not available when running a single request under the caret. Dynamic values use `{{$uuid}}` or `{{$random.uuid}}`, `{{$timestamp}}` (Unix seconds), `{{$isoTimestamp}}` (UTC ISO-8601), and `{{$randomInt}}` (0–1000 inclusive). `{{$random.integer(from, to)}}` and `{{$random.float(from, to)}}` use an inclusive lower and exclusive upper bound; each also supports no arguments, defaulting to 0–1000. `{{$random.alphabetic(length)}}`, `{{$random.alphanumeric(length)}}`, and `{{$random.hexadecimal(length)}}` require a length from 1 to 65,536; alphanumeric values may contain underscores. `{{$random.email}}` generates an address at `example.com`. Identical dynamic expressions reuse their generated value within one request; values are refreshed for each request execution. Invalid dynamic variable names or arguments block Run All before any request is sent.
 - Public `http-client.env.json` and private `http-client.private.env.json` files provide scalar values. The selected environment is remembered per request file; use **Tools | Select HTTP Environment** to switch it. The different-environment gutter option does not change the remembered environment. Only the environment name is stored, not its values. Private values override public values, and file variables override environment values. The closest matching file of each kind from the request directory up to the project root is used.
 
-Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything; response selectors are checked after their source response arrives and before the dependent request is sent. Header substitutions containing line breaks are rejected. Response-derived values are not included in the dependent request's displayed or saved request details; response previews in history may still contain sensitive data, so review history before sharing. Full JSONPath, script-created variables, relative URLs, external body files, scripting, and WebSocket/GraphQL/gRPC requests are not implemented. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
+### GraphQL over HTTP
+
+The `countriesGraph` request above uses a raw GraphQL document with variables and an operation name. The plugin sends it as an HTTP POST with a JSON body, sets `Content-Type` to `application/json` and defaults `Accept` to `application/graphql-response+json, application/json`. Its `X-GraphQL-Variables` and `X-GraphQL-Operation-Name` metadata headers are converted to standard GraphQL request fields and are not sent to the server. Try the same request interactively in [Apollo Sandbox](https://studio.apollographql.com/sandbox/explorer?endpoint=https%3A%2F%2Fcountries.trevorblades.com%2F) with operation variables `{"code":"US"}`.
+
+Alternatively, use a standard JSON GraphQL request envelope as the body, with `query` and optional `variables` and `operationName` fields. Both forms use the existing file, environment, dynamic, and response variable resolution. Completion includes the `GRAPHQL` request method and `query`/`mutation` operation keywords; schema-aware completion, schema introspection tooling, and subscriptions are out of scope.
+
+Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything; response selectors are checked after their source response arrives and before the dependent request is sent. Header substitutions containing line breaks are rejected. Response-derived values are not included in the dependent request's displayed or saved request details; response previews in history may still contain sensitive data, so review history before sharing. Full JSONPath, script-created variables, relative URLs, external body files, scripting, WebSocket, and gRPC requests are not implemented. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
 
 Parser, variable-resolution, environment-loading, and transport tests include response chaining, sequential Run All ordering, cancellation preventing later requests, preflight validation, local HTTP requests, and requests routed through an ephemeral test proxy. Requests use IntelliJ's configured proxy selector and IDE-managed credentials for HTTP Basic proxy challenges. Other proxy-authentication schemes, custom IDE trust-store behavior, and binary response handling are not implemented.
 

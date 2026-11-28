@@ -187,7 +187,14 @@ class HttpRequestRunner(
                 is VariableResolutionResult.Failure -> return RequestPlanResult.Failure(
                     "Cannot run file; no requests were sent.\nRequest ${index + 1}: ${resolved.message}"
                 )
-                is VariableResolutionResult.Success -> Unit
+                is VariableResolutionResult.Success -> if (referencesByIndex[index].isEmpty()) {
+                    when (val prepared = HttpGraphQlRequestAdapter.prepare(resolved.request)) {
+                        is HttpGraphQlPreparationResult.Failure -> return RequestPlanResult.Failure(
+                            "Cannot run file; no requests were sent.\nRequest ${index + 1}: ${prepared.message}"
+                        )
+                        is HttpGraphQlPreparationResult.Prepared -> Unit
+                    }
+                }
             }
         }
         val lastReferenceIndex = mutableMapOf<String, Int>()
@@ -298,10 +305,21 @@ class HttpRequestRunner(
                 }
                 is VariableResolutionResult.Success -> resolved.request
             }
-            val displayRequest = if (references.isEmpty()) resolvedRequest else request
+            val transportRequest = when (val prepared = HttpGraphQlRequestAdapter.prepare(resolvedRequest)) {
+                is HttpGraphQlPreparationResult.Failure -> {
+                    appendPreparationFailure(output, index, requests.size, request, prepared.message, progressHandler)
+                    return finish()
+                }
+                is HttpGraphQlPreparationResult.Prepared -> prepared.request
+            }
+            val displayRequest = if (references.isEmpty()) {
+                transportRequest
+            } else {
+                (HttpGraphQlRequestAdapter.prepare(request) as? HttpGraphQlPreparationResult.Prepared)?.request ?: request
+            }
             val requestSnapshot = transport.requestSnapshot(displayRequest)
             val requestDetails = transport.formatRequest(requestSnapshot)
-            val call = runCatching { transport.newCall(resolvedRequest) }.getOrElse { failure ->
+            val call = runCatching { transport.newCall(transportRequest) }.getOrElse { failure ->
                 val message = "Cannot prepare request: ${failure.javaClass.simpleName}"
                 recordHistory(requestSnapshot, null, message)
                 val result = formatExchange(requestDetails, "RESPONSE\n------\n$message")

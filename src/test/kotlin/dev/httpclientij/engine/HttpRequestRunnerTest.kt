@@ -1,5 +1,6 @@
 package dev.httpclientij.engine
 
+import com.google.gson.JsonParser
 import com.sun.net.httpserver.HttpServer
 import dev.httpclientij.core.HttpRequestParser
 import dev.httpclientij.core.RequestParseResult
@@ -53,6 +54,90 @@ class HttpRequestRunnerTest {
             val secondRequest = result.indexOf("GET http://127.0.0.1:${server.address.port}/second")
             assertTrue(firstRequest < firstResponse)
             assertTrue(firstResponse < secondRequest)
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun executesGraphQlQueryAsPostWithResolvedVariablesAndOperationName() {
+        val receivedMethod = AtomicReference<String>()
+        val receivedHeaders = AtomicReference<Map<String, String>>()
+        val receivedBody = AtomicReference<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/graphql") { exchange ->
+            receivedMethod.set(exchange.requestMethod)
+            receivedHeaders.set(mapOf(
+                "content-type" to exchange.requestHeaders.getFirst("Content-Type").orEmpty(),
+                "accept" to exchange.requestHeaders.getFirst("Accept").orEmpty(),
+                "variables" to exchange.requestHeaders.getFirst(HttpGraphQlRequestAdapter.VARIABLES_HEADER).orEmpty()
+            ))
+            receivedBody.set(exchange.requestBody.use { it.readBytes().toString(Charsets.UTF_8) })
+            val response = """{"data":{"country":{"name":"United States"}}}""".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, response.size.toLong())
+            exchange.responseBody.use { it.write(response) }
+        }
+        server.start()
+        val history = mutableListOf<HttpHistoryRecord>()
+        val runner = HttpRequestRunner(historyRecorder = history::add)
+        try {
+            val source = """@countryCode = US
+GRAPHQL http://127.0.0.1:${server.address.port}/graphql
+X-GraphQL-Variables: {"code":"{{countryCode}}"}
+X-GraphQL-Operation-Name: CountryByCode
+
+query CountryByCode(${'$'}code: ID!) {
+  country(code: ${'$'}code) { name }
+}
+"""
+
+            val result = runner.executeAll(source) {}
+            val body = JsonParser.parseString(receivedBody.get()).asJsonObject
+
+            assertEquals("POST", receivedMethod.get())
+            assertTrue(receivedHeaders.get().getValue("content-type").startsWith("application/json"))
+            assertEquals("application/graphql-response+json, application/json", receivedHeaders.get().getValue("accept"))
+            assertEquals("", receivedHeaders.get().getValue("variables"))
+            assertEquals("CountryByCode", body.get("operationName").asString)
+            assertEquals("US", body.getAsJsonObject("variables").get("code").asString)
+            assertContains(body.get("query").asString, "query CountryByCode")
+            assertContains(result, "POST http://127.0.0.1:${server.address.port}/graphql")
+            assertContains(result, "United States")
+            assertEquals("POST", history.single().request.method)
+            assertContains(history.single().request.bodyPreview.orEmpty(), "operationName")
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun invalidGraphQlMetadataPreventsRunAllFromSendingAnyRequests() {
+        val receivedRequestCount = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            receivedRequestCount.incrementAndGet()
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val source = """GET http://127.0.0.1:${server.address.port}/first
+### invalid GraphQL
+GRAPHQL http://127.0.0.1:${server.address.port}/graphql
+X-GraphQL-Variables: [1, 2]
+
+query { viewer { id } }
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertEquals(0, receivedRequestCount.get())
+            assertContains(result, "Cannot run file; no requests were sent.")
+            assertContains(result, "X-GraphQL-Variables must contain a valid JSON object.")
         } finally {
             runner.dispose()
             server.stop(0)
