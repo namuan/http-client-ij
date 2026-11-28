@@ -3,6 +3,7 @@ package dev.httpclientij.engine
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -28,6 +29,23 @@ class HttpEnvironmentLoader {
             EnvironmentLookupResult.Failure(failure.message ?: "Cannot read environment files.")
         } catch (_: Exception) {
             EnvironmentLookupResult.Failure("Cannot read environment files.")
+        }
+    }
+
+    fun variableNames(
+        environmentName: String,
+        requestFilePath: String?,
+        projectRoot: String?
+    ): List<String> {
+        val paths = locateFiles(requestFilePath, projectRoot) ?: return emptyList()
+        return try {
+            val public = readEnvironmentFile(paths.publicFile, PUBLIC_FILE_NAME)[environmentName]
+            val private = readEnvironmentFile(paths.privateFile, PRIVATE_FILE_NAME)[environmentName]
+            (variableNames(public) + variableNames(private)).distinct().sorted()
+        } catch (_: EnvironmentFileFailure) {
+            emptyList()
+        } catch (_: IOException) {
+            emptyList()
         }
     }
 
@@ -92,6 +110,9 @@ class HttpEnvironmentLoader {
             environment to value.asJsonObject
         }
     }
+
+    private fun variableNames(environment: JsonObject?): List<String> =
+        environment?.entrySet()?.filter { it.value.isJsonPrimitive }?.map { it.key }.orEmpty()
 
     private fun readVariables(environment: JsonObject, fileName: String): Map<String, String> =
         environment.entrySet().associate { (name, value) ->

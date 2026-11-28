@@ -22,7 +22,7 @@ Supported syntax is intentionally small:
 - Requests use an absolute `http://` or `https://` URL and a valid HTTP method token.
 - Requests may be separated by `###`; the text after the separator is shown as the request name.
 - Optional `HTTP/1.1` on the request line forces HTTP/1.1. Without it, OkHttp negotiates the protocol.
-- Headers use `Name: value`; repeated headers are preserved. Basic completion suggests common header names and context-specific values.
+- Headers use `Name: value`; repeated headers are preserved. Basic completion suggests common header names, context-specific values, and `{{variable}}` names from file declarations and the selected environment.
 - An empty line separates headers from an inline text body.
 - `#` and `//` comment lines are accepted before a request or among its headers.
 - File variables use `@name = value` in a request-section preamble and `{{name}}` references in URLs, headers, bodies, and other variable values. They are file-scoped across requests.

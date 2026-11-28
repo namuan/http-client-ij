@@ -9,20 +9,24 @@ import com.intellij.codeInsight.completion.CompletionType
 import com.intellij.codeInsight.lookup.LookupElementBuilder
 import com.intellij.patterns.PlatformPatterns
 import com.intellij.util.ProcessingContext
+import dev.httpclientij.action.HttpRunActionSupport
+import dev.httpclientij.core.HttpVariableResolver
+import dev.httpclientij.engine.HttpEnvironmentLoader
 import java.util.Locale
 
 class HttpCompletionContributor : CompletionContributor() {
+    private val environmentLoader = HttpEnvironmentLoader()
+
     override fun beforeCompletion(context: CompletionInitializationContext) {
-        val completion = HttpHeaderCompletionContextDetector.detect(
-            context.file.text,
-            context.editor.caretModel.offset
-        ) ?: return
-        context.setReplacementOffset(
-            when (completion) {
+        val source = context.file.text
+        val offset = context.editor.caretModel.offset
+        val replacementStart = HttpVariableCompletionContextDetector.detect(source, offset)?.replacementStart
+            ?: when (val completion = HttpHeaderCompletionContextDetector.detect(source, offset)) {
                 is HttpHeaderCompletionContext.HeaderName -> completion.replacementStart
                 is HttpHeaderCompletionContext.HeaderValue -> completion.replacementStart
+                null -> return
             }
-        )
+        context.setReplacementOffset(replacementStart)
     }
 
     init {
@@ -35,13 +39,54 @@ class HttpCompletionContributor : CompletionContributor() {
                     context: ProcessingContext,
                     result: CompletionResultSet
                 ) {
-                    when (val completion = HttpHeaderCompletionContextDetector.detect(parameters.originalFile.text, parameters.offset)) {
+                    val file = parameters.originalFile
+                    val source = file.text
+                    val variableContext = HttpVariableCompletionContextDetector.detect(source, parameters.offset)
+                    if (variableContext != null) {
+                        addVariableNames(file, source, variableContext, result)
+                        return
+                    }
+                    when (val completion = HttpHeaderCompletionContextDetector.detect(source, parameters.offset)) {
                         is HttpHeaderCompletionContext.HeaderName -> addHeaderNames(completion, result)
                         is HttpHeaderCompletionContext.HeaderValue -> addHeaderValues(completion, result)
                         null -> Unit
                     }
                 }
             }
+        )
+    }
+
+    private fun addVariableNames(
+        file: com.intellij.psi.PsiFile,
+        source: String,
+        context: HttpVariableCompletionContext,
+        result: CompletionResultSet
+    ) {
+        val fileNames = HttpVariableResolver.fileVariableNames(source)
+        val requestFilePath = file.virtualFile?.path
+        val environmentName = HttpRunActionSupport.selectedEnvironmentName(file.project, requestFilePath)
+        val environmentNames = environmentName?.let {
+            environmentLoader.variableNames(it, requestFilePath, file.project.basePath)
+        }.orEmpty().filter(variableNamePattern::matches)
+        val fileNameSet = fileNames.toSet()
+        val filtered = result.withPrefixMatcher(context.prefix)
+        fileNames.forEach { name -> addVariableCompletion(filtered, name, "File variable", context) }
+        environmentNames.filterNot(fileNameSet::contains).forEach { name ->
+            addVariableCompletion(filtered, name, "Environment variable", context)
+        }
+    }
+
+    private fun addVariableCompletion(
+        result: CompletionResultSet,
+        name: String,
+        source: String,
+        context: HttpVariableCompletionContext
+    ) {
+        val insertion = name + if (context.appendClosingDelimiter) "}}" else ""
+        result.addElement(
+            LookupElementBuilder.create(insertion)
+                .withPresentableText(name)
+                .withTypeText(source)
         )
     }
 
@@ -66,6 +111,7 @@ class HttpCompletionContributor : CompletionContributor() {
     }
 
     private companion object {
+        val variableNamePattern = Regex("[A-Za-z0-9_.-]+")
         val headerNames = listOf(
             "Accept",
             "Accept-Encoding",

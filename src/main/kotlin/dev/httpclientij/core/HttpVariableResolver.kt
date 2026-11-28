@@ -19,6 +19,25 @@ object HttpVariableResolver {
     private val placeholderPattern = Regex("\\{\\{([^{}]*)}}")
     private val variableNamePattern = Regex("[A-Za-z0-9_.-]+")
 
+    fun fileVariableNames(source: String): List<String> {
+        val names = linkedSetOf<String>()
+        var readingPreamble = true
+        for (line in source.splitToSequence('\n')) {
+            val text = line.removeSuffix("\r")
+            val trimmed = text.trimStart()
+            when {
+                separatorPattern.matches(text) -> readingPreamble = true
+                !readingPreamble || text.isBlank() || trimmed.startsWith('#') || trimmed.startsWith("//") -> Unit
+                declarationPattern.matches(text) -> {
+                    val declaration = declarationPattern.matchEntire(text) ?: continue
+                    names += declaration.groupValues[1]
+                }
+                else -> readingPreamble = false
+            }
+        }
+        return names.toList()
+    }
+
     fun parseFileVariables(source: String): FileVariableParseResult {
         val variables = linkedMapOf<String, String>()
         var offset = 0

@@ -117,6 +117,13 @@ internal object HttpRunActionSupport {
         }
     }
 
+    internal fun selectedEnvironmentName(project: Project, requestFilePath: String?): String? {
+        val properties = PropertiesComponent.getInstance(project)
+        val key = selectionKey(requestFilePath)
+        if (properties.getValue(noneKey(key)) == "true") return null
+        return properties.getValue(key)
+    }
+
     fun selectEnvironment(project: Project, requestFilePath: String?) {
         val service = project.getService(HttpExecutionService::class.java)
         val responseView = project.getService(HttpResponseViewService::class.java)

@@ -7,6 +7,19 @@ import kotlin.test.assertTrue
 
 class HttpVariableResolverTest {
     @Test
+    fun listsFileVariableNamesFromEachRequestPreamble() {
+        val source = """@host = api.example.test
+GET https://{{host}}/
+@ignored = request-content
+### second
+@token = secret
+GET https://example.test/
+"""
+
+        assertEquals(listOf("host", "token"), HttpVariableResolver.fileVariableNames(source))
+    }
+
+    @Test
     fun resolvesEnvironmentAndFileVariablesInRequestParts() {
         val source = """@host = api.example.test
 @path = /v1

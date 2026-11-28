@@ -39,6 +39,23 @@ class HttpEnvironmentLoaderTest {
     }
 
     @Test
+    fun listsOnlyScalarNamesFromTheSelectedEnvironment() {
+        val request = Files.createFile(root.resolve("requests.http"))
+        Files.writeString(
+            root.resolve("http-client.env.json"),
+            """{"dev":{"host":"public.example.test","shared":"public","onlyPublic":true,"nested":{"key":"value"}},"qa":{"qaOnly":"value"}}"""
+        )
+        Files.writeString(
+            root.resolve("http-client.private.env.json"),
+            """{"dev":{"shared":"private","token":"secret"}}"""
+        )
+
+        val names = HttpEnvironmentLoader().variableNames("dev", request.toString(), root.toString())
+
+        assertEquals(listOf("host", "onlyPublic", "shared", "token"), names)
+    }
+
+    @Test
     fun reportsMalformedEnvironmentJsonWithoutReturningValues() {
         val request = Files.createFile(root.resolve("requests.http"))
         Files.writeString(root.resolve("http-client.env.json"), "not json")

@@ -1,0 +1,46 @@
+package dev.httpclientij.language
+
+internal data class HttpVariableCompletionContext(
+    val prefix: String,
+    val replacementStart: Int,
+    val appendClosingDelimiter: Boolean
+)
+
+internal object HttpVariableCompletionContextDetector {
+    private val variableNamePattern = Regex("""[A-Za-z0-9_.-]*""")
+    private val requestLinePattern = Regex("""^[!#$%&'*+.^_`|~0-9A-Za-z-]+[ \t]+\S+(?:[ \t]+HTTP/1\.1)?$""")
+    private val separatorPattern = Regex("""^\s*###(?:\s+.*)?$""")
+    private val fileVariablePattern = Regex("""^[ \t]*@[A-Za-z0-9_.-]+[ \t]*=.*$""")
+
+    fun detect(source: String, offset: Int): HttpVariableCompletionContext? {
+        if (offset < 0 || offset > source.length) return null
+        val lineStart = if (offset == 0) 0 else source.lastIndexOf('\n', offset - 1) + 1
+        val lineEndIndex = source.indexOf('\n', offset)
+        val lineEnd = if (lineEndIndex < 0) source.length else lineEndIndex
+        val linePrefix = source.substring(lineStart, offset).removeSuffix("\r")
+        val trimmedPrefix = linePrefix.trimStart()
+        if ((trimmedPrefix.startsWith('#') || trimmedPrefix.startsWith("//")) && !isInRequestBody(source, lineStart)) return null
+        val opening = linePrefix.lastIndexOf("{{")
+        if (opening < 0 || linePrefix.lastIndexOf("}}") > opening) return null
+        val prefix = linePrefix.substring(opening + 2)
+        if (!variableNamePattern.matches(prefix)) return null
+        val suffix = source.substring(offset, lineEnd)
+        if (suffix.isNotEmpty() && !suffix.startsWith("}}")) return null
+        return HttpVariableCompletionContext(
+            prefix = prefix,
+            replacementStart = lineStart + opening + 2,
+            appendClosingDelimiter = !suffix.startsWith("}}")
+        )
+    }
+
+    private fun isInRequestBody(source: String, lineStart: Int): Boolean {
+        val previousLines = source.substring(0, lineStart).removeSuffix("\n").split('\n')
+        val separator = previousLines.indexOfLast { separatorPattern.matches(it.removeSuffix("\r")) }
+        val section = previousLines.drop(separator + 1).map { it.removeSuffix("\r") }
+        val requestLine = section.indexOfFirst { line ->
+            line.isNotBlank() && !line.trimStart().startsWith('#') && !line.trimStart().startsWith("//") && !fileVariablePattern.matches(line)
+        }
+        if (requestLine < 0 || !requestLinePattern.matches(section[requestLine])) return false
+        return (requestLine + 1 until section.size).any { section[it].isBlank() }
+    }
+}
