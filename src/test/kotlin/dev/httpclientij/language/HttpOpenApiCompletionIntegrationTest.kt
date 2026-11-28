@@ -1,0 +1,40 @@
+package dev.httpclientij.language
+
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import java.nio.file.Files
+import java.nio.file.Paths
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class HttpOpenApiCompletionIntegrationTest : BasePlatformTestCase() {
+    fun testCompletesOpenApiMethodsAndConfiguredEndpointUrls() {
+        val projectRoot = Paths.get(project.basePath!!)
+        Files.writeString(
+            projectRoot.resolve(OpenApiSpecLoader.CONFIG_FILE_NAME),
+            """{"specs":["api.json"]}"""
+        )
+        Files.writeString(
+            projectRoot.resolve("api.json"),
+            """{"openapi":"3.0.3","servers":[{"url":"https://api.example.test/v1"}],"paths":{"/users":{"get":{},"post":{}},"/users/{userId}":{"get":{}}}}"""
+        )
+        assertEquals(3, OpenApiSpecLoader.load(projectRoot).size)
+        assertEquals(3, project.getService(OpenApiSpecService::class.java).operations().size)
+        myFixture.configureByText("methods.http", "GE<caret>\n")
+        assertEquals("GE\n", myFixture.file.text)
+        assertEquals("GE", HttpRequestLineCompletionContextDetector.detect(myFixture.file.text, 2)?.prefix)
+
+        myFixture.completeBasic()
+
+        assertTrue(
+            myFixture.lookupElementStrings.orEmpty().contains("GET"),
+            "Completion items: ${myFixture.lookupElementStrings?.toList()}"
+        )
+
+        myFixture.configureByText("paths.http", "GET https://api.example.test/v1/us<caret>")
+        myFixture.completeBasic()
+
+        val endpointCompletions = myFixture.lookupElementStrings.orEmpty()
+        assertTrue(endpointCompletions.contains("https://api.example.test/v1/users"))
+        assertTrue(endpointCompletions.contains("https://api.example.test/v1/users/{userId}"))
+    }
+}

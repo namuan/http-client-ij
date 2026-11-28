@@ -21,6 +21,7 @@ class HttpCompletionContributor : CompletionContributor() {
         val source = context.file.text
         val offset = context.editor.caretModel.offset
         val replacementStart = HttpVariableCompletionContextDetector.detect(source, offset)?.replacementStart
+            ?: HttpRequestLineCompletionContextDetector.detect(source, offset)?.replacementStart
             ?: when (val completion = HttpHeaderCompletionContextDetector.detect(source, offset)) {
                 is HttpHeaderCompletionContext.HeaderName -> completion.replacementStart
                 is HttpHeaderCompletionContext.HeaderValue -> completion.replacementStart
@@ -46,14 +47,80 @@ class HttpCompletionContributor : CompletionContributor() {
                         addVariableNames(file, source, variableContext, result)
                         return
                     }
-                    when (val completion = HttpHeaderCompletionContextDetector.detect(source, parameters.offset)) {
-                        is HttpHeaderCompletionContext.HeaderName -> addHeaderNames(completion, result)
-                        is HttpHeaderCompletionContext.HeaderValue -> addHeaderValues(completion, result)
-                        null -> Unit
+                    when (val requestLineContext = HttpRequestLineCompletionContextDetector.detect(source, parameters.offset)) {
+                        is HttpRequestLineCompletionContext.Method -> addOpenApiMethods(
+                            requestLineContext,
+                            file.project.getService(OpenApiSpecService::class.java).operations(),
+                            result
+                        )
+                        is HttpRequestLineCompletionContext.Url -> addOpenApiUrls(
+                            requestLineContext,
+                            file.project.getService(OpenApiSpecService::class.java).operations(),
+                            result
+                        )
+                        null -> when (val completion = HttpHeaderCompletionContextDetector.detect(source, parameters.offset)) {
+                            is HttpHeaderCompletionContext.HeaderName -> addHeaderNames(completion, result)
+                            is HttpHeaderCompletionContext.HeaderValue -> addHeaderValues(completion, result)
+                            null -> Unit
+                        }
                     }
                 }
             }
         )
+    }
+
+    private fun addOpenApiMethods(
+        context: HttpRequestLineCompletionContext.Method,
+        operations: List<OpenApiOperation>,
+        result: CompletionResultSet
+    ) {
+        val filtered = result.withPrefixMatcher(context.prefix)
+        operations.map { it.method }.distinct().forEach { method ->
+            filtered.addElement(
+                LookupElementBuilder.create(method)
+                    .withTypeText("OpenAPI method")
+            )
+        }
+    }
+
+    private fun addOpenApiUrls(
+        context: HttpRequestLineCompletionContext.Url,
+        operations: List<OpenApiOperation>,
+        result: CompletionResultSet
+    ) {
+        val filtered = result.withPrefixMatcher(context.prefix)
+        val candidates = operations.asSequence()
+            .filter { it.method.equals(context.method, ignoreCase = true) }
+            .flatMap { operation ->
+                operation.servers.asSequence().mapNotNull { server ->
+                    val base = server.trimEnd('/').ifEmpty { "/" }
+                    val url = when {
+                        base.startsWith("http://", ignoreCase = true) || base.startsWith("https://", ignoreCase = true) -> base + operation.path
+                        base.startsWith('/') -> origin(context.prefix)?.let { it + base.removeSuffix("/") + operation.path }
+                        else -> null
+                    }
+                    url?.let { it to operation }
+                }
+            }
+            .distinctBy { it.first }
+        candidates.forEach { (url, operation) ->
+            filtered.addElement(
+                LookupElementBuilder.create(url)
+                    .withPresentableText(operation.path)
+                    .withTypeText(operation.method)
+            )
+        }
+    }
+
+    private fun origin(url: String): String? {
+        val schemeEnd = url.indexOf("://")
+        if (schemeEnd <= 0) return null
+        val authorityStart = schemeEnd + 3
+        val authorityEnd = url.indexOfAny(charArrayOf('/', '?', '#'), authorityStart).let {
+            if (it < 0) url.length else it
+        }
+        if (authorityEnd == authorityStart) return null
+        return url.substring(0, authorityEnd)
     }
 
     private fun addVariableNames(
