@@ -18,3 +18,4 @@ http-client.private.env.json
 FEATURE.txt
 HTTP_REQ_SYNTAX.txt
 VARIABLES.txt
+.openidea/
