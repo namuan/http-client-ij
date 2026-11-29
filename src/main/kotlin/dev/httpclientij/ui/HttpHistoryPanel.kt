@@ -7,6 +7,7 @@ import dev.httpclientij.engine.HttpHistoryEntry
 import dev.httpclientij.engine.HttpHistoryRecord
 import dev.httpclientij.engine.HttpHistoryReplayPreparation
 import dev.httpclientij.engine.HttpHistoryReplayPreparer
+import dev.httpclientij.engine.HttpHistoryResponseComparator
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Font
@@ -39,6 +40,11 @@ class HttpHistoryPanel(
         isEnabled = false
         addActionListener { replaySelected() }
     }
+    private val compareButton = JButton("Compare").apply {
+        toolTipText = "Select exactly two history records with responses"
+        isEnabled = false
+        addActionListener { compareSelected() }
+    }
     private val detailArea = JTextArea().apply {
         isEditable = false
         font = Font(Font.MONOSPACED, Font.PLAIN, 12)
@@ -54,17 +60,18 @@ class HttpHistoryPanel(
             add(filterField, BorderLayout.CENTER)
             add(JPanel(FlowLayout(FlowLayout.RIGHT, 6, 0)).apply {
                 add(replayButton)
+                add(compareButton)
                 add(JButton("Refresh").apply { addActionListener { refresh() } })
             }, BorderLayout.EAST)
         }
-        val warning = JLabel("History can include sensitive body previews; sensitive headers are redacted.").apply {
+        val warning = JLabel("Ctrl/Cmd-click two responses to compare. Body previews may be sensitive; headers are redacted.").apply {
             border = BorderFactory.createEmptyBorder(0, 8, 6, 8)
         }
         val header = JPanel(BorderLayout()).apply {
             add(searchBar, BorderLayout.CENTER)
             add(warning, BorderLayout.SOUTH)
         }
-        historyList.selectionMode = ListSelectionModel.SINGLE_SELECTION
+        historyList.selectionMode = ListSelectionModel.MULTIPLE_INTERVAL_SELECTION
         historyList.cellRenderer = object : DefaultListCellRenderer() {
             override fun getListCellRendererComponent(
                 list: JList<*>?,
@@ -81,7 +88,9 @@ class HttpHistoryPanel(
             }
         }
         historyList.addListSelectionListener { event ->
-            replayButton.isEnabled = historyList.selectedValue != null
+            val selected = historyList.selectedValuesList
+            replayButton.isEnabled = selected.size == 1
+            compareButton.isEnabled = selected.size == 2 && selected.all { it.record.response != null }
             if (!event.valueIsAdjusting) showSelection()
         }
         filterField.document.addDocumentListener(object : DocumentListener {
@@ -111,25 +120,27 @@ class HttpHistoryPanel(
     }
 
     private fun applyFilter() {
-        val selectedPath = historyList.selectedValue?.path
+        val selectedPaths = historyList.selectedValuesList.map { it.path }
         val query = filterField.text.trim().lowercase()
         val matches = entries.filter { entry ->
             query.isEmpty() || searchableText(entry).contains(query)
         }
         listModel.clear()
         matches.forEach(listModel::addElement)
-        val selectedIndex = matches.indexOfFirst { it.path == selectedPath }.takeIf { it >= 0 }
-            ?: if (matches.isNotEmpty()) 0 else -1
-        if (selectedIndex >= 0) {
-            historyList.selectedIndex = selectedIndex
-            historyList.ensureIndexIsVisible(selectedIndex)
+        val selectedIndices = matches.indices.filter { matches[it].path in selectedPaths }
+        if (selectedIndices.isNotEmpty()) {
+            selectedIndices.forEach { historyList.addSelectionInterval(it, it) }
+            historyList.ensureIndexIsVisible(selectedIndices.first())
+        } else if (matches.isNotEmpty()) {
+            historyList.selectedIndex = 0
+            historyList.ensureIndexIsVisible(0)
         } else {
             showEmptyState(if (entries.isEmpty()) "No request history found." else "No history matches this search.")
         }
     }
 
     private fun replaySelected() {
-        val record = historyList.selectedValue?.record ?: return
+        val record = historyList.selectedValuesList.singleOrNull()?.record ?: return
         when (val prepared = HttpHistoryReplayPreparer.prepare(record)) {
             is HttpHistoryReplayPreparation.Failure -> Messages.showErrorDialog(project, prepared.message, "Cannot Replay Request")
             is HttpHistoryReplayPreparation.Ready -> {
@@ -152,9 +163,25 @@ class HttpHistoryPanel(
         }
     }
 
+    private fun compareSelected() {
+        val selected = historyList.selectedValuesList
+        if (selected.size != 2 || selected.any { it.record.response == null }) return
+        detailArea.text = HttpHistoryResponseComparator.compare(selected[0].record, selected[1].record)
+        detailArea.caretPosition = 0
+    }
+
     private fun showSelection() {
-        historyList.selectedValue?.let { detailArea.text = formatRecord(it.record) }
-            ?: showEmptyState("Select a request to inspect its history record.")
+        val selected = historyList.selectedValuesList
+        when (selected.size) {
+            0 -> showEmptyState("Select a request to inspect its history record.")
+            1 -> detailArea.text = formatRecord(selected.single().record)
+            2 -> if (selected.all { it.record.response != null }) {
+                showEmptyState("Two responses selected. Choose Compare to inspect their differences.")
+            } else {
+                showEmptyState("Both selected records must have responses to compare.")
+            }
+            else -> showEmptyState("Select one record to inspect or exactly two responses to compare.")
+        }
         detailArea.caretPosition = 0
     }
 
