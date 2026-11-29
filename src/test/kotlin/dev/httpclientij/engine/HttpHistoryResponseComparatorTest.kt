@@ -1,12 +1,13 @@
 package dev.httpclientij.engine
 
 import kotlin.test.Test
-import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class HttpHistoryResponseComparatorTest {
     @Test
-    fun comparesStatusHeadersAndBodyLines() {
+    fun detectsStatusHeaderAndBodyLineDifferences() {
         val first = sampleRecord(
             statusCode = 200,
             statusMessage = "OK",
@@ -23,17 +24,28 @@ class HttpHistoryResponseComparatorTest {
             body = "{\n  \"name\": \"new\"\n}"
         )
 
-        val result = HttpHistoryResponseComparator.compare(first, second)
+        val difference = HttpHistoryResponseComparator.compare(first, second)
 
-        assertContains(result, "FIRST: HTTP 200 OK")
-        assertContains(result, "SECOND: HTTP 201 Created")
-        assertContains(result, "+ X-Request-Id: abc")
-        assertContains(result, "-   \"name\": \"old\"")
-        assertContains(result, "+   \"name\": \"new\"")
+        assertTrue(difference.statusChanged)
+        assertEquals(setOf("x-request-id"), difference.changedHeaderNames)
+        assertEquals(setOf(1), difference.firstChangedBodyLines)
+        assertEquals(setOf(1), difference.secondChangedBodyLines)
+        assertTrue(difference.hasDifferences)
     }
 
     @Test
-    fun treatsHeaderNamesCaseInsensitivelyAndReportsUnchangedBodies() {
+    fun alignsUnchangedBodyLinesAroundAnInsertedLine() {
+        val first = sampleRecord(200, "OK", emptyList(), "first\nlast")
+        val second = sampleRecord(200, "OK", emptyList(), "first\ninserted\nlast")
+
+        val difference = HttpHistoryResponseComparator.compare(first, second)
+
+        assertTrue(difference.firstChangedBodyLines.isEmpty())
+        assertEquals(setOf(1), difference.secondChangedBodyLines)
+    }
+
+    @Test
+    fun treatsHeaderNamesCaseInsensitivelyAndReportsNoDifferences() {
         val first = sampleRecord(
             statusCode = 200,
             statusMessage = "OK",
@@ -47,12 +59,13 @@ class HttpHistoryResponseComparatorTest {
             body = "{\"id\":1}"
         )
 
-        val result = HttpHistoryResponseComparator.compare(first, second)
+        val difference = HttpHistoryResponseComparator.compare(first, second)
 
-        assertContains(result, "Unchanged: HTTP 200 OK")
-        assertContains(result, "No header differences.")
-        assertContains(result, "No body differences.")
-        assertFalse(result.contains("~ Content-Type"))
+        assertFalse(difference.statusChanged)
+        assertTrue(difference.changedHeaderNames.isEmpty())
+        assertTrue(difference.firstChangedBodyLines.isEmpty())
+        assertTrue(difference.secondChangedBodyLines.isEmpty())
+        assertFalse(difference.hasDifferences)
     }
 
     private fun sampleRecord(

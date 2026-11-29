@@ -7,7 +7,6 @@ import dev.httpclientij.engine.HttpHistoryEntry
 import dev.httpclientij.engine.HttpHistoryRecord
 import dev.httpclientij.engine.HttpHistoryReplayPreparation
 import dev.httpclientij.engine.HttpHistoryReplayPreparer
-import dev.httpclientij.engine.HttpHistoryResponseComparator
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Font
@@ -166,8 +165,7 @@ class HttpHistoryPanel(
     private fun compareSelected() {
         val selected = historyList.selectedValuesList
         if (selected.size != 2 || selected.any { it.record.response == null }) return
-        detailArea.text = HttpHistoryResponseComparator.compare(selected[0].record, selected[1].record)
-        detailArea.caretPosition = 0
+        HttpHistoryComparisonDialog(project, selected[0].record, selected[1].record).show()
     }
 
     private fun showSelection() {

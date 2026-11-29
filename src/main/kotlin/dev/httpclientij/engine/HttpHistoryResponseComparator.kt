@@ -2,73 +2,50 @@ package dev.httpclientij.engine
 
 import java.util.Locale
 
+data class HttpHistoryResponseDifference(
+    val requestChanged: Boolean,
+    val statusChanged: Boolean,
+    val changedHeaderNames: Set<String>,
+    val firstChangedBodyLines: Set<Int>,
+    val secondChangedBodyLines: Set<Int>,
+    val bodyTruncationChanged: Boolean
+) {
+    val hasDifferences: Boolean
+        get() = requestChanged || statusChanged || changedHeaderNames.isNotEmpty() ||
+            firstChangedBodyLines.isNotEmpty() || secondChangedBodyLines.isNotEmpty() || bodyTruncationChanged
+}
+
 object HttpHistoryResponseComparator {
-    fun compare(first: HttpHistoryRecord, second: HttpHistoryRecord): String {
-        val firstResponse = first.response ?: return "The first history record has no response to compare."
-        val secondResponse = second.response ?: return "The second history record has no response to compare."
-        return buildString {
-            append("RESPONSE COMPARISON\n===================\n")
-            append("FIRST · ").append(first.recordedAt).append('\n')
-            append(first.request.method).append(' ').append(first.request.url).append('\n')
-            append("SECOND · ").append(second.recordedAt).append('\n')
-            append(second.request.method).append(' ').append(second.request.url).append("\n\n")
-            append("STATUS\n------\n")
-            if (firstResponse.statusCode == secondResponse.statusCode &&
-                firstResponse.statusMessage == secondResponse.statusMessage
-            ) {
-                append("Unchanged: HTTP ").append(firstResponse.statusCode).append(' ')
-                    .append(firstResponse.statusMessage).append('\n')
-            } else {
-                append("FIRST: HTTP ").append(firstResponse.statusCode).append(' ')
-                    .append(firstResponse.statusMessage).append('\n')
-                append("SECOND: HTTP ").append(secondResponse.statusCode).append(' ')
-                    .append(secondResponse.statusMessage).append('\n')
-            }
-            append("\nHEADERS\n-------\n")
-            append(compareHeaders(firstResponse, secondResponse))
-            append("\nBODY\n----\n")
-            append(compareBodies(firstResponse, secondResponse))
+    fun compare(first: HttpHistoryRecord, second: HttpHistoryRecord): HttpHistoryResponseDifference {
+        val firstResponse = requireNotNull(first.response)
+        val secondResponse = requireNotNull(second.response)
+        val firstHeaders = groupedHeaders(firstResponse)
+        val secondHeaders = groupedHeaders(secondResponse)
+        val changedHeaders = (firstHeaders.keys + secondHeaders.keys).filterTo(mutableSetOf()) { name ->
+            firstHeaders[name] != secondHeaders[name]
         }
+        val bodyDiff = compareBodyLines(firstResponse.bodyPreview, secondResponse.bodyPreview)
+        return HttpHistoryResponseDifference(
+            requestChanged = first.request.method != second.request.method || first.request.url != second.request.url,
+            statusChanged = firstResponse.statusCode != secondResponse.statusCode ||
+                firstResponse.statusMessage != secondResponse.statusMessage,
+            changedHeaderNames = changedHeaders,
+            firstChangedBodyLines = bodyDiff.first,
+            secondChangedBodyLines = bodyDiff.second,
+            bodyTruncationChanged = firstResponse.bodyTruncated != secondResponse.bodyTruncated
+        )
     }
 
-    private fun compareHeaders(first: HttpHistoryResponse, second: HttpHistoryResponse): String {
-        val firstHeaders = groupedHeaders(first)
-        val secondHeaders = groupedHeaders(second)
-        val names = (firstHeaders.keys + secondHeaders.keys).toSortedSet()
-        val differences = names.mapNotNull { name ->
-            val left = firstHeaders[name]
-            val right = secondHeaders[name]
-            when {
-                left == null -> "+ ${right!!.name}: ${right.values.joinToString(", ")}"
-                right == null -> "- ${left.name}: ${left.values.joinToString(", ")}"
-                left.values == right.values -> null
-                else -> buildString {
-                    append("~ ").append(left.name).append('\n')
-                    append("  FIRST: ").append(left.values.joinToString(", ")).append('\n')
-                    append("  SECOND: ").append(right.values.joinToString(", "))
-                }
-            }
-        }
-        return differences.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: "No header differences.\n"
-    }
-
-    private fun groupedHeaders(response: HttpHistoryResponse): Map<String, HeaderGroup> = response.headers
+    private fun groupedHeaders(response: HttpHistoryResponse): Map<String, List<String>> = response.headers
         .groupBy { it.name.lowercase(Locale.ROOT) }
-        .mapValues { (_, headers) -> HeaderGroup(headers.first().name, headers.map { it.value }) }
+        .mapValues { (_, headers) -> headers.map { it.value } }
 
-    private fun compareBodies(first: HttpHistoryResponse, second: HttpHistoryResponse): String {
-        val firstLines = first.bodyPreview.split('\n')
-        val secondLines = second.bodyPreview.split('\n')
-        if (first.bodyPreview == second.bodyPreview) {
-            val truncation = first.bodyTruncated != second.bodyTruncated
-            return if (truncation) {
-                "Body preview text matches, but truncation status differs.\nFIRST truncated: ${first.bodyTruncated}\nSECOND truncated: ${second.bodyTruncated}\n"
-            } else {
-                "No body differences.\n"
-            }
-        }
+    private fun compareBodyLines(firstBody: String, secondBody: String): Pair<Set<Int>, Set<Int>> {
+        if (firstBody == secondBody) return emptySet<Int>() to emptySet()
+        val firstLines = firstBody.split('\n')
+        val secondLines = secondBody.split('\n')
         val cellCount = (firstLines.size + 1L) * (secondLines.size + 1L)
-        if (cellCount > MAX_DIFF_CELLS) return sideBySideBodies(first, second)
+        if (cellCount > MAX_DIFF_CELLS) return broadBodyDifferences(firstLines, secondLines)
         val width = secondLines.size + 1
         val directions = ByteArray(cellCount.toInt())
         var previous = IntArray(width)
@@ -93,35 +70,36 @@ object HttpHistoryResponseComparator {
             }
             previous = current
         }
-        val diff = mutableListOf<String>()
+        val firstChanged = mutableSetOf<Int>()
+        val secondChanged = mutableSetOf<Int>()
         var row = firstLines.size
         var column = secondLines.size
         while (row > 0 || column > 0) {
             when {
-                row == 0 -> diff += "+ ${secondLines[--column]}"
-                column == 0 -> diff += "- ${firstLines[--row]}"
-                directions[row * width + column] == DIAGONAL -> diff += "  ${firstLines[--row].also { column-- }}"
-                directions[row * width + column] == UP -> diff += "- ${firstLines[--row]}"
-                else -> diff += "+ ${secondLines[--column]}"
+                row == 0 -> secondChanged += --column
+                column == 0 -> firstChanged += --row
+                directions[row * width + column] == DIAGONAL -> {
+                    row--
+                    column--
+                }
+                directions[row * width + column] == UP -> firstChanged += --row
+                else -> secondChanged += --column
             }
         }
-        val truncationNote = if (first.bodyTruncated || second.bodyTruncated) {
-            "\nPreview truncated · first=${first.bodyTruncated}, second=${second.bodyTruncated}"
-        } else {
-            ""
+        return firstChanged to secondChanged
+    }
+
+    private fun broadBodyDifferences(firstLines: List<String>, secondLines: List<String>): Pair<Set<Int>, Set<Int>> {
+        var prefix = 0
+        while (prefix < firstLines.size && prefix < secondLines.size && firstLines[prefix] == secondLines[prefix]) prefix++
+        var firstEnd = firstLines.lastIndex
+        var secondEnd = secondLines.lastIndex
+        while (firstEnd >= prefix && secondEnd >= prefix && firstLines[firstEnd] == secondLines[secondEnd]) {
+            firstEnd--
+            secondEnd--
         }
-        return diff.asReversed().joinToString("\n") + truncationNote + "\n"
+        return (prefix..firstEnd).toSet() to (prefix..secondEnd).toSet()
     }
-
-    private fun sideBySideBodies(first: HttpHistoryResponse, second: HttpHistoryResponse): String = buildString {
-        append("Body previews differ; inline diff omitted for these large line counts.\n")
-        append("FIRST BODY\n----------\n").append(first.bodyPreview)
-        append("\n\nSECOND BODY\n-----------\n").append(second.bodyPreview)
-        append("\nPreview truncated · first=").append(first.bodyTruncated)
-            .append(", second=").append(second.bodyTruncated).append('\n')
-    }
-
-    private data class HeaderGroup(val name: String, val values: List<String>)
 
     private const val DIAGONAL: Byte = 1
     private const val UP: Byte = 2
