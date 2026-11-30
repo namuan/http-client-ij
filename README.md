@@ -35,7 +35,32 @@ To launch a separate sandbox IDE with the plugin enabled instead of installing i
 
 ## Run a request
 
-Open a `.http` or `.rest` file, place the caret anywhere within a request, and choose **Tools | Run HTTP Request Under Caret**. You can also click a request's gutter icon and choose **Run Request** (using the saved environment or selecting one to remember) or **Run Request in a different environment** (choose an environment for this request only; the saved choice is unchanged). To execute the whole file, choose **Tools | Run All HTTP Requests in File**. Run All validates the complete file before sending anything, then runs requests sequentially and stops on cancellation or a transport/preparation error. Assertion failures, failed response-handler tests, and response-handler script errors are reported but do not prevent later requests from running. HTTP error statuses are still displayed as responses. Results appear in the **HTTP Client** tool window. Each execution groups request details with the response status, headers, and body preview. Credential-like request and response headers are redacted; request body output is limited to 4096 characters, and response-derived values are withheld from dependent request details. Each executed request/response is also saved as a standalone pretty-printed JSON file under `.idea/http-client-ij/history/`; new records use `schemaVersion: 2` and include `recordedAt`, `request`, `response` or `error`, and assertion results, while existing version 1 records remain unchanged; Run All writes one file per request, and the latest 100 files are retained. Open the **History** tab in the **HTTP Client** tool window to search records, inspect saved requests/responses, replay a request after confirmation, or select two responses and open a side-by-side dialog with status, header, and body differences highlighted. Redacted headers are omitted during replay; records with truncated bodies or unresolved variable references cannot be replayed. History files can contain response-body previews and other sensitive data; dependent requests retain response-reference templates rather than extracted values, so review history before sharing. Choose **Tools | Cancel HTTP Request** to cancel the active request in that project.
+Open a `.http` or `.rest` file to run its requests.
+
+### Run the request at the caret
+
+Place the caret anywhere within a request and choose **Tools | Run HTTP Request Under Caret**. You can also click the request's gutter icon and choose:
+
+- **Run Request** — use the saved environment, or select one to remember if none is saved.
+- **Run Request in a different environment** — select an environment for this run only; the saved choice remains unchanged.
+
+### Run all requests in the file
+
+Choose **Tools | Run All HTTP Requests in File**. The plugin validates the complete file before sending anything, then runs requests sequentially. It stops on cancellation or a transport/preparation error. Assertion failures, failed response-handler tests, and response-handler script errors are reported without preventing later requests from running. HTTP error statuses are still displayed as responses.
+
+### View results
+
+Results appear in the **HTTP Client** tool window. Each request is grouped with its response status, headers, and body preview. Credential-like request and response headers are redacted. Request-body output is limited to 4096 characters, and response-derived values are withheld from dependent request details.
+
+### View request history
+
+Each executed request is saved as a standalone pretty-printed JSON file under `.idea/http-client-ij/history/`. New records use `schemaVersion: 2` and include `recordedAt`, `request`, `response` or `error`, and assertion results; existing version 1 records remain unchanged. Run All writes one file per request, and the latest 100 files are retained.
+
+Use the **History** tab in the **HTTP Client** tool window to search records, inspect saved requests and responses, replay a request after confirmation, or select two responses to compare their status, headers, and bodies side by side. Redacted headers are omitted during replay. Records with truncated bodies or unresolved variable references cannot be replayed. History files can contain response-body previews and other sensitive data; dependent requests retain response-reference templates rather than extracted values, so review history before sharing.
+
+### Cancel a request
+
+Choose **Tools | Cancel HTTP Request** to cancel the active request in the current project.
 
 ## Try it with JSONPlaceholder
 
