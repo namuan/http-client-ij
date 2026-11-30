@@ -20,6 +20,11 @@ class HttpCompletionContributor : CompletionContributor() {
     override fun beforeCompletion(context: CompletionInitializationContext) {
         val source = context.file.text
         val offset = context.editor.caretModel.offset
+        if (HttpResponseHandlerRegionDetector.findContaining(source, offset) != null) {
+            val responseHandlerContext = HttpResponseHandlerCompletionContextDetector.detect(source, offset) ?: return
+            context.setReplacementOffset(responseHandlerContext.replacementStart)
+            return
+        }
         val replacementStart = HttpVariableCompletionContextDetector.detect(source, offset)?.replacementStart
             ?: HttpGraphQlCompletionContextDetector.detect(source, offset)?.replacementStart
             ?: HttpRequestLineCompletionContextDetector.detect(source, offset)?.replacementStart
@@ -43,6 +48,12 @@ class HttpCompletionContributor : CompletionContributor() {
                 ) {
                     val file = parameters.originalFile
                     val source = file.text
+                    if (HttpResponseHandlerRegionDetector.findContaining(source, parameters.offset) != null) {
+                        HttpResponseHandlerCompletionContextDetector.detect(source, parameters.offset)?.let {
+                            addResponseHandlerMembers(it, result)
+                        }
+                        return
+                    }
                     val variableContext = HttpVariableCompletionContextDetector.detect(source, parameters.offset)
                     if (variableContext != null) {
                         addVariableNames(file, source, variableContext, result)
@@ -73,6 +84,19 @@ class HttpCompletionContributor : CompletionContributor() {
                 }
             }
         )
+    }
+
+    private fun addResponseHandlerMembers(
+        context: HttpResponseHandlerCompletionContext,
+        result: CompletionResultSet
+    ) {
+        val filtered = result.withPrefixMatcher(context.prefix)
+        responseHandlerMembers[context.memberPath].orEmpty().forEach { member ->
+            filtered.addElement(
+                LookupElementBuilder.create(member)
+                    .withTypeText("Response handler API")
+            )
+        }
     }
 
     private fun addGraphQlOperations(context: HttpGraphQlCompletionContext, result: CompletionResultSet) {
@@ -205,6 +229,17 @@ class HttpCompletionContributor : CompletionContributor() {
 
     private companion object {
         val variableNamePattern = Regex("[A-Za-z0-9_.-]+")
+        val responseHandlerMembers = mapOf(
+            "client" to listOf("log", "assert", "test", "exit", "global"),
+            "client.global" to listOf("get", "set", "isEmpty", "clear", "clearAll", "headers"),
+            "client.global.headers" to listOf("set", "clear"),
+            "response" to listOf("status", "body", "headers", "contentType"),
+            "response.headers" to listOf("valueOf", "valuesOf"),
+            "response.contentType" to listOf("mimeType", "charset"),
+            "request" to listOf("method", "url", "headers", "body"),
+            "request.headers" to listOf("valueOf", "valuesOf"),
+            "console" to listOf("log")
+        )
         val dynamicVariables = listOf(
             "\$uuid",
             "\$random.uuid",

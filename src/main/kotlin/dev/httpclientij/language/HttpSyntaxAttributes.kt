@@ -44,4 +44,32 @@ object HttpSyntaxAttributes {
         "HTTP_VARIABLE_REFERENCE",
         DefaultLanguageHighlighterColors.INSTANCE_FIELD
     )
+    val RESPONSE_HANDLER_DELIMITER = TextAttributesKey.createTextAttributesKey(
+        "HTTP_RESPONSE_HANDLER_DELIMITER",
+        DefaultLanguageHighlighterColors.OPERATION_SIGN
+    )
+    val RESPONSE_HANDLER_KEYWORD = TextAttributesKey.createTextAttributesKey(
+        "HTTP_RESPONSE_HANDLER_KEYWORD",
+        DefaultLanguageHighlighterColors.KEYWORD
+    )
+    val RESPONSE_HANDLER_STRING = TextAttributesKey.createTextAttributesKey(
+        "HTTP_RESPONSE_HANDLER_STRING",
+        DefaultLanguageHighlighterColors.STRING
+    )
+    val RESPONSE_HANDLER_COMMENT = TextAttributesKey.createTextAttributesKey(
+        "HTTP_RESPONSE_HANDLER_COMMENT",
+        DefaultLanguageHighlighterColors.LINE_COMMENT
+    )
+    val RESPONSE_HANDLER_BLOCK_COMMENT = TextAttributesKey.createTextAttributesKey(
+        "HTTP_RESPONSE_HANDLER_BLOCK_COMMENT",
+        DefaultLanguageHighlighterColors.BLOCK_COMMENT
+    )
+    val RESPONSE_HANDLER_NUMBER = TextAttributesKey.createTextAttributesKey(
+        "HTTP_RESPONSE_HANDLER_NUMBER",
+        DefaultLanguageHighlighterColors.NUMBER
+    )
+    val RESPONSE_HANDLER_CONSTANT = TextAttributesKey.createTextAttributesKey(
+        "HTTP_RESPONSE_HANDLER_CONSTANT",
+        DefaultLanguageHighlighterColors.CONSTANT
+    )
 }

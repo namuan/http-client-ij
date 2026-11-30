@@ -16,6 +16,7 @@ internal object HttpVariableCompletionContextDetector {
 
     fun detect(source: String, offset: Int): HttpVariableCompletionContext? {
         if (offset < 0 || offset > source.length) return null
+        if (HttpResponseHandlerRegionDetector.findContaining(source, offset) != null) return null
         val lineStart = if (offset == 0) 0 else source.lastIndexOf('\n', offset - 1) + 1
         val lineEndIndex = source.indexOf('\n', offset)
         val lineEnd = if (lineEndIndex < 0) source.length else lineEndIndex

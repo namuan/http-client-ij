@@ -18,8 +18,11 @@ class HttpSyntaxAnnotator : Annotator {
     }
 
     private fun annotateRequest(element: HttpRequestElement, holder: AnnotationHolder) {
+        val source = element.text
+        val responseHandlers = HttpResponseHandlerRegionDetector.findAll(source)
+        annotateResponseHandlers(element, holder, source, responseHandlers)
         var mode = Mode.PREAMBLE
-        for (line in lines(element.text)) {
+        for (line in lines(source)) {
             when (mode) {
                 Mode.PREAMBLE -> {
                     if (line.text.isBlank()) continue
@@ -94,7 +97,27 @@ class HttpSyntaxAnnotator : Annotator {
                         HttpSyntaxAttributes.HEADER_VALUE
                     )
                 }
-                Mode.BODY -> annotateVariables(element, holder, line)
+                Mode.BODY -> if (responseHandlers.none { line.start < it.endOffset && line.end >= it.openingStart }) {
+                    annotateVariables(element, holder, line)
+                }
+            }
+        }
+    }
+
+    private fun annotateResponseHandlers(
+        element: HttpRequestElement,
+        holder: AnnotationHolder,
+        source: String,
+        regions: List<HttpResponseHandlerRegion>
+    ) {
+        regions.forEach { region ->
+            annotate(element, holder, HttpSyntaxAttributes.RESPONSE_HANDLER_DELIMITER, region.openingStart, region.openingEnd)
+            region.closingStart?.let { closingStart ->
+                annotate(element, holder, HttpSyntaxAttributes.RESPONSE_HANDLER_DELIMITER, closingStart, region.closingEnd)
+            }
+            val codeEnd = region.closingStart ?: region.endOffset
+            HttpResponseHandlerSyntaxHighlighter.highlights(source, region.codeStart, codeEnd).forEach { highlight ->
+                annotate(element, holder, highlight.attributes, highlight.start, highlight.end)
             }
         }
     }
