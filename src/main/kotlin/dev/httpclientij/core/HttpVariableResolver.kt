@@ -67,24 +67,28 @@ object HttpVariableResolver {
         request: HttpRequest,
         environmentVariables: Map<String, String>,
         fileVariables: Map<String, String>,
-        responseVariables: Map<String, String> = emptyMap()
+        responseVariables: Map<String, String> = emptyMap(),
+        globalVariables: Map<String, String> = emptyMap(),
+        allowUnresolvedVariables: Boolean = false
     ): VariableResolutionResult {
-        val variables = environmentVariables + fileVariables
+        val variables = environmentVariables + globalVariables + fileVariables
         val dynamicValues = mutableMapOf<String, String>()
         return try {
-            val url = substitute(request.url, variables, responseVariables, emptyList(), dynamicValues)
+            val url = substitute(request.url, variables, responseVariables, emptyList(), dynamicValues, allowUnresolvedVariables)
             val uri = runCatching { URI(url) }.getOrNull()
-            if (uri == null || uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+            if (DEFERRED_VARIABLE_VALUE !in url &&
+                (uri == null || uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https") || uri.host.isNullOrBlank())
+            ) {
                 throw ResolutionFailure("Variable resolution produced an invalid HTTP URL.")
             }
             val headers = request.headers.map { header ->
-                val value = substitute(header.value, variables, responseVariables, emptyList(), dynamicValues)
+                val value = substitute(header.value, variables, responseVariables, emptyList(), dynamicValues, allowUnresolvedVariables)
                 if ('\r' in value || '\n' in value) {
                     throw ResolutionFailure("Variable resolution introduced a line break in a header.")
                 }
                 header.copy(value = value)
             }
-            val body = request.body?.let { substitute(it, variables, responseVariables, emptyList(), dynamicValues) }
+            val body = request.body?.let { substitute(it, variables, responseVariables, emptyList(), dynamicValues, allowUnresolvedVariables) }
             VariableResolutionResult.Success(request.copy(url = url, headers = headers, body = body))
         } catch (failure: ResolutionFailure) {
             VariableResolutionResult.Failure(failure.message ?: "Variable resolution failed.")
@@ -96,7 +100,8 @@ object HttpVariableResolver {
         variables: Map<String, String>,
         responseVariables: Map<String, String>,
         chain: List<String>,
-        dynamicValues: MutableMap<String, String>
+        dynamicValues: MutableMap<String, String>,
+        allowUnresolvedVariables: Boolean
     ): String {
         val output = StringBuilder()
         var cursor = 0
@@ -120,7 +125,7 @@ object HttpVariableResolver {
                         if (!variableNamePattern.matches(name)) {
                             throw ResolutionFailure("Invalid variable reference.")
                         }
-                        output.append(resolveVariable(name, variables, responseVariables, chain, dynamicValues))
+                        output.append(resolveVariable(name, variables, responseVariables, chain, dynamicValues, allowUnresolvedVariables))
                     }
                 }
             }
@@ -139,12 +144,15 @@ object HttpVariableResolver {
         variables: Map<String, String>,
         responseVariables: Map<String, String>,
         chain: List<String>,
-        dynamicValues: MutableMap<String, String>
+        dynamicValues: MutableMap<String, String>,
+        allowUnresolvedVariables: Boolean
     ): String {
         if (name in chain) throw ResolutionFailure("Circular variable reference: ${chain.plus(name).joinToString(" → ")}")
-        val value = variables[name] ?: throw ResolutionFailure("Unresolved variable: $name")
-        return substitute(value, variables, responseVariables, chain + name, dynamicValues)
+        val value = variables[name] ?: if (allowUnresolvedVariables) return DEFERRED_VARIABLE_VALUE else throw ResolutionFailure("Unresolved variable: $name")
+        return substitute(value, variables, responseVariables, chain + name, dynamicValues, allowUnresolvedVariables)
     }
 
     private class ResolutionFailure(message: String) : RuntimeException(message)
+
+    private const val DEFERRED_VARIABLE_VALUE = "__deferred_global_value__"
 }

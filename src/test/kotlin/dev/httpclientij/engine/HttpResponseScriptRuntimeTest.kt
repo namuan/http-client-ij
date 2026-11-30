@@ -103,6 +103,45 @@ class HttpResponseScriptRuntimeTest {
     }
 
     @Test
+    fun sharesGlobalVariablesAndHeadersAcrossHandlerExecutions() {
+        val state = HttpResponseScriptGlobalState()
+        val exchange = HttpResponseScriptExchange(200, emptyMap<String, Any>())
+
+        val setResult = runtime.execute(
+            """
+                client.global.set("id", 7);
+                client.global.set("blank", "");
+                client.global.headers.set("X-Session", "secret");
+                client.global.headers.set("x-session", "updated");
+            """.trimIndent(),
+            exchange,
+            state
+        )
+        val readAndClearResult = runtime.execute(
+            """
+                client.test("stored number", () => client.assert(client.global.get("id") === "7", "number was not stored as text"));
+                client.test("missing value", () => client.assert(client.global.get("missing") === null, "missing value was not null"));
+                client.test("empty value", () => client.assert(client.global.isEmpty("blank"), "empty value was not empty"));
+                client.test("missing key", () => client.assert(client.global.isEmpty("missing"), "missing value was not empty"));
+                client.test("stored value", () => client.assert(!client.global.isEmpty("id"), "stored value was empty"));
+                client.test("clear state", () => {
+                    client.global.clear("id");
+                    client.global.headers.clear("X-SESSION");
+                    client.global.clearAll();
+                });
+            """.trimIndent(),
+            exchange,
+            state
+        )
+
+        assertNull(setResult.error)
+        assertNull(readAndClearResult.error)
+        assertTrue(readAndClearResult.tests.all { it.passed }, readAndClearResult.tests.toString())
+        assertTrue(state.variables.isEmpty())
+        assertTrue(state.headers.isEmpty())
+    }
+
+    @Test
     fun preventsGuestJavaHostAccess() {
         val result = runtime.execute(
             """

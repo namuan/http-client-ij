@@ -1,6 +1,7 @@
 package dev.httpclientij.engine
 
 import dev.httpclientij.core.FileVariableParseResult
+import dev.httpclientij.core.HttpHeader
 import dev.httpclientij.core.HttpRequest
 import dev.httpclientij.core.HttpResponseAssertion
 import dev.httpclientij.core.HttpResponseAssertionData
@@ -21,6 +22,7 @@ import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import java.io.InterruptedIOException
 import java.time.Instant
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -187,7 +189,13 @@ class HttpRequestRunner(
                 val wholeUrl = request.url.startsWith("{{${reference.expression}}}")
                 reference.expression to if (wholeUrl) "https://example.test" else "response-value"
             }
-            when (val resolved = HttpVariableResolver.resolve(request, environmentVariables, fileVariables, responseValues)) {
+            when (val resolved = HttpVariableResolver.resolve(
+                request,
+                environmentVariables,
+                fileVariables,
+                responseValues,
+                allowUnresolvedVariables = requests.take(index).any { it.responseHandler != null }
+            )) {
                 is VariableResolutionResult.Failure -> return RequestPlanResult.Failure(
                     "Cannot run file; no requests were sent.\nRequest ${index + 1}: ${resolved.message}"
                 )
@@ -234,6 +242,7 @@ class HttpRequestRunner(
         includeAssertionSummary: Boolean
     ): String {
         val output = StringBuilder()
+        val responseScriptGlobalState = HttpResponseScriptGlobalState()
         val responseDataByName = mutableMapOf<String, HttpResponseVariableData>()
         val assertionSummary = mutableListOf<AssertionSummaryEntry>()
         fun finish(): String {
@@ -290,11 +299,13 @@ class HttpRequestRunner(
                 }
             }
             plan.lastReferenceIndex.filterValues { it == index }.keys.forEach { responseDataByName.remove(it) }
+            val requestWithGlobalHeaders = applyGlobalHeaders(request, responseScriptGlobalState.headers.values)
             val resolvedRequest = when (val resolved = HttpVariableResolver.resolve(
-                request,
+                requestWithGlobalHeaders,
                 environmentVariables,
                 fileVariables,
-                resolvedResponseValues
+                resolvedResponseValues,
+                responseScriptGlobalState.variables
             )) {
                 is VariableResolutionResult.Failure -> {
                     appendPreparationFailure(
@@ -316,10 +327,11 @@ class HttpRequestRunner(
                 }
                 is HttpGraphQlPreparationResult.Prepared -> prepared.request
             }
-            val displayRequest = if (references.isEmpty()) {
-                transportRequest
-            } else {
-                (HttpGraphQlRequestAdapter.prepare(request) as? HttpGraphQlPreparationResult.Prepared)?.request ?: request
+            val hasGlobalState = responseScriptGlobalState.variables.isNotEmpty() || responseScriptGlobalState.headers.isNotEmpty()
+            val displayRequest = when {
+                hasGlobalState -> request
+                references.isEmpty() -> transportRequest
+                else -> (HttpGraphQlRequestAdapter.prepare(request) as? HttpGraphQlPreparationResult.Prepared)?.request ?: request
             }
             val requestSnapshot = transport.requestSnapshot(displayRequest)
             val requestDetails = transport.formatRequest(requestSnapshot)
@@ -387,7 +399,13 @@ class HttpRequestRunner(
                 if (response == null) {
                     HttpResponseScriptResult(emptyList(), emptyList(), "Response unavailable; handler was not run.")
                 } else {
-                    runResponseHandler(script, response.statusCode, responseHandlerData, transportRequest)
+                    runResponseHandler(
+                        script,
+                        response.statusCode,
+                        responseHandlerData,
+                        transportRequest,
+                        responseScriptGlobalState
+                    )
                 }
             }
             val result = formatExchange(requestDetails, responseDetails, responseAssertionResults, responseScriptResult)
@@ -466,7 +484,8 @@ class HttpRequestRunner(
         script: String,
         responseStatus: Int,
         responseData: HttpResponseVariableData?,
-        request: HttpRequest
+        request: HttpRequest,
+        globalState: HttpResponseScriptGlobalState
     ): HttpResponseScriptResult {
         if (responseData == null) {
             return HttpResponseScriptResult(emptyList(), emptyList(), "Response data is unavailable; handler was not run.")
@@ -490,8 +509,19 @@ class HttpRequestRunner(
                     parsedContentType?.charset()?.name()
                 ),
                 request = request
-            )
+            ),
+            globalState
         )
+    }
+
+    private fun applyGlobalHeaders(
+        request: HttpRequest,
+        globalHeaders: Collection<HttpHeader>
+    ): HttpRequest {
+        if (globalHeaders.isEmpty()) return request
+        val explicitNames = request.headers.map { it.name.lowercase(Locale.ROOT) }.toSet()
+        val addedHeaders = globalHeaders.filterNot { it.name.lowercase(Locale.ROOT) in explicitNames }
+        return request.copy(headers = request.headers + addedHeaders)
     }
 
     private fun responseScriptBody(body: String?, contentType: String?): Any? {

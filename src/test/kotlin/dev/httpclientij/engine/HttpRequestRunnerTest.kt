@@ -135,6 +135,129 @@ GET http://127.0.0.1:${server.address.port}/second
     }
 
     @Test
+    fun appliesGlobalVariablesAndHeadersToLaterRequestsInTheRunOnly() {
+        val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
+        val sessionHeaders = Collections.synchronizedList(mutableListOf<String?>())
+        val choiceHeaders = Collections.synchronizedList(mutableListOf<String?>())
+        val fileHeaders = Collections.synchronizedList(mutableListOf<String?>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/login") { exchange ->
+            receivedPaths += exchange.requestURI.toString()
+            sessionHeaders += exchange.requestHeaders.getFirst("X-Session")
+            val body = """{"token":"secret-token"}""".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/resource") { exchange ->
+            receivedPaths += exchange.requestURI.toString()
+            sessionHeaders += exchange.requestHeaders.getFirst("X-Session")
+            choiceHeaders += exchange.requestHeaders.getFirst("X-Choice")
+            fileHeaders += exchange.requestHeaders.getFirst("X-File")
+            val body = """{"ok":true}""".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/after-clear") { exchange ->
+            receivedPaths += exchange.requestURI.toString()
+            sessionHeaders += exchange.requestHeaders.getFirst("X-Session")
+            choiceHeaders += exchange.requestHeaders.getFirst("X-Choice")
+            exchange.sendResponseHeaders(204, -1)
+            exchange.close()
+        }
+        server.start()
+        val history = mutableListOf<HttpHistoryRecord>()
+        val runner = HttpRequestRunner(historyRecorder = history::add)
+        try {
+            val source = """@shared = file-value
+### login
+POST http://127.0.0.1:${server.address.port}/login
+
+> {%
+client.global.set("token", response.body.token);
+client.global.set("shared", "global-value");
+client.global.headers.set("X-Session", response.body.token);
+client.global.headers.set("X-Choice", "global-choice");
+%}
+### resource
+GET http://127.0.0.1:${server.address.port}/resource/{{token}}?shared={{shared}}
+X-Choice: request-choice
+X-File: {{shared}}
+
+> {%
+client.test("global token is available", () => client.assert(client.global.get("token") === "secret-token", "token was not stored"));
+client.test("global value is available", () => client.assert(client.global.get("shared") === "global-value", "global value was not stored"));
+client.test("global token is not empty", () => client.assert(!client.global.isEmpty("token"), "token was empty"));
+client.test("clear global state", () => {
+  client.global.clear("token");
+  client.global.headers.clear("x-session");
+  client.global.headers.clear("X-Choice");
+});
+%}
+### afterClear
+GET http://127.0.0.1:${server.address.port}/after-clear
+"""
+
+            val result = runner.executeAll(source) {}
+            val isolated = runner.executeAll("GET http://127.0.0.1:${server.address.port}/isolation/{{token}}", {})
+
+            assertEquals(
+                listOf("/login", "/resource/secret-token?shared=file-value", "/after-clear"),
+                receivedPaths
+            )
+            assertEquals(listOf(null, "secret-token", null), sessionHeaders)
+            assertEquals(listOf("request-choice", null), choiceHeaders)
+            assertEquals(listOf("file-value"), fileHeaders)
+            assertContains(result, "PASS: global token is available")
+            assertContains(result, "PASS: global value is available")
+            assertContains(result, "PASS: global token is not empty")
+            assertContains(isolated, "Unresolved variable: token")
+            assertEquals(3, history.size)
+            assertEquals(
+                "http://127.0.0.1:${server.address.port}/resource/{{token}}?shared={{shared}}",
+                history[1].request.url
+            )
+            assertFalse(history[1].request.headers.any { it.name == "X-Session" })
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun doesNotSendRequestWhenEarlierHandlerDidNotSetItsGlobalVariable() {
+        val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            receivedPaths += exchange.requestURI.path
+            val body = "{}".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val source = """GET http://127.0.0.1:${server.address.port}/first
+
+> {% client.log("first response completed"); %}
+### missingGlobal
+GET http://127.0.0.1:${server.address.port}/second/{{missing}}
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertEquals(listOf("/first"), receivedPaths)
+            assertContains(result, "Unresolved variable: missing")
+            assertContains(result, "The dependent request was not sent.")
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun reportsScriptErrorsWithoutStoppingLaterRequestsOrSavingThemToHistory() {
         val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

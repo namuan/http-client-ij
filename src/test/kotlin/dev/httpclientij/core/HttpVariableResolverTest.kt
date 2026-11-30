@@ -177,6 +177,39 @@ GET https://{{host}}/
     }
 
     @Test
+    fun globalVariablesOverrideEnvironmentAndFileVariablesOverrideGlobalVariables() {
+        val request = assertIs<RequestParseResult.Success>(HttpRequestParser.parseAt("GET https://{{shared}}/", 0)).request
+        val environment = mapOf("shared" to "environment.example.test")
+        val global = mapOf("shared" to "global.example.test")
+        val file = mapOf("shared" to "file.example.test")
+
+        val fileResolved = assertIs<VariableResolutionResult.Success>(
+            HttpVariableResolver.resolve(request, environment, file, globalVariables = global)
+        ).request
+        val globalResolved = assertIs<VariableResolutionResult.Success>(
+            HttpVariableResolver.resolve(request, environment, emptyMap(), globalVariables = global)
+        ).request
+        val environmentResolved = assertIs<VariableResolutionResult.Success>(
+            HttpVariableResolver.resolve(request, environment, emptyMap())
+        ).request
+
+        assertEquals("https://file.example.test/", fileResolved.url)
+        assertEquals("https://global.example.test/", globalResolved.url)
+        assertEquals("https://environment.example.test/", environmentResolved.url)
+    }
+
+    @Test
+    fun defersUnresolvedVariablesOnlyWhenPreflightAllowsHandlerGlobals() {
+        val request = assertIs<RequestParseResult.Success>(HttpRequestParser.parseAt("GET {{baseUrl}}/items", 0)).request
+
+        val deferred = HttpVariableResolver.resolve(request, emptyMap(), emptyMap(), allowUnresolvedVariables = true)
+        val unresolved = HttpVariableResolver.resolve(request, emptyMap(), emptyMap())
+
+        assertEquals("__deferred_global_value__/items", assertIs<VariableResolutionResult.Success>(deferred).request.url)
+        assertTrue(assertIs<VariableResolutionResult.Failure>(unresolved).message.contains("Unresolved variable"))
+    }
+
+    @Test
     fun rejectsUnresolvedVariablesAndCycles() {
         val source = """@a = {{b}}
 @b = {{a}}

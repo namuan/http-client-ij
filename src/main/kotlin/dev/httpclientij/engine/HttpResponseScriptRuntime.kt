@@ -12,12 +12,20 @@ import org.graalvm.polyglot.Value
 import org.graalvm.polyglot.proxy.ProxyArray
 import org.graalvm.polyglot.proxy.ProxyExecutable
 import org.graalvm.polyglot.proxy.ProxyObject
+import java.util.Locale
 
 class HttpResponseScriptRuntime {
     fun execute(script: String, responseStatus: Int, responseBody: Any?): HttpResponseScriptResult =
         execute(script, HttpResponseScriptExchange(responseStatus, responseBody))
 
-    fun execute(script: String, exchange: HttpResponseScriptExchange): HttpResponseScriptResult {
+    fun execute(script: String, exchange: HttpResponseScriptExchange): HttpResponseScriptResult =
+        execute(script, exchange, HttpResponseScriptGlobalState())
+
+    fun execute(
+        script: String,
+        exchange: HttpResponseScriptExchange,
+        globalState: HttpResponseScriptGlobalState
+    ): HttpResponseScriptResult {
         val logs = mutableListOf<String>()
         val tests = mutableListOf<HttpResponseScriptTestResult>()
         val pendingTests = mutableListOf<Pair<String, Value>>()
@@ -44,7 +52,8 @@ class HttpResponseScriptRuntime {
                 "exit" to ProxyExecutable {
                     exitRequested = true
                     throw IllegalStateException("Response handler exited.")
-                }
+                },
+                "global" to globalFacade(globalState)
             )
         )
         val response = ProxyObject.fromMap(
@@ -105,6 +114,69 @@ class HttpResponseScriptRuntime {
         .resourceLimits(ResourceLimits.newBuilder().statementLimit(MAX_STATEMENTS) { true }.build())
         .build()
 
+    private fun globalFacade(state: HttpResponseScriptGlobalState) = ProxyObject.fromMap(
+        mapOf(
+            "get" to ProxyExecutable { arguments -> state.variables[globalVariableName(arguments, "client.global.get")] },
+            "set" to ProxyExecutable { arguments ->
+                val name = globalVariableName(arguments, "client.global.set")
+                val value = arguments.getOrNull(1)
+                    ?: throw IllegalArgumentException("client.global.set requires a value")
+                state.variables[name] = scalarString(value, "client.global.set")
+                null
+            },
+            "isEmpty" to ProxyExecutable { arguments ->
+                state.variables[globalVariableName(arguments, "client.global.isEmpty")].isNullOrEmpty()
+            },
+            "clear" to ProxyExecutable { arguments ->
+                state.variables.remove(globalVariableName(arguments, "client.global.clear"))
+                null
+            },
+            "clearAll" to ProxyExecutable {
+                state.variables.clear()
+                null
+            },
+            "headers" to globalHeadersFacade(state)
+        )
+    )
+
+    private fun globalHeadersFacade(state: HttpResponseScriptGlobalState) = ProxyObject.fromMap(
+        mapOf(
+            "set" to ProxyExecutable { arguments ->
+                val name = arguments.firstOrNull()?.takeIf(Value::isString)?.asString()
+                    ?: throw IllegalArgumentException("client.global.headers.set requires a header name")
+                if (!HTTP_HEADER_NAME_PATTERN.matches(name)) throw IllegalArgumentException("Invalid global header name")
+                val value = arguments.getOrNull(1)
+                    ?: throw IllegalArgumentException("client.global.headers.set requires a value")
+                val headerValue = scalarString(value, "client.global.headers.set")
+                if ('\r' in headerValue || '\n' in headerValue) {
+                    throw IllegalArgumentException("Global header values cannot contain line breaks")
+                }
+                state.headers[name.lowercase(Locale.ROOT)] = HttpHeader(name, headerValue)
+                null
+            },
+            "clear" to ProxyExecutable { arguments ->
+                val name = arguments.firstOrNull()?.takeIf(Value::isString)?.asString()
+                    ?: throw IllegalArgumentException("client.global.headers.clear requires a header name")
+                state.headers.remove(name.lowercase(Locale.ROOT))
+                null
+            }
+        )
+    )
+
+    private fun globalVariableName(arguments: Array<out Value>, operation: String): String {
+        val name = arguments.firstOrNull()?.takeIf(Value::isString)?.asString()
+            ?: throw IllegalArgumentException("$operation requires a variable name")
+        if (!GLOBAL_VARIABLE_NAME_PATTERN.matches(name)) throw IllegalArgumentException("Invalid global variable name: $name")
+        return name
+    }
+
+    private fun scalarString(value: Value, operation: String): String = when {
+        value.isString -> value.asString()
+        value.isBoolean || value.isNumber -> value.toString()
+        value.isNull -> "null"
+        else -> throw IllegalArgumentException("$operation supports strings, numbers, booleans, and null; serialize objects with JSON.stringify")
+    }
+
     private fun headersFacade(headers: List<HttpHeader>) = ProxyObject.fromMap(
         mapOf(
             "valueOf" to ProxyExecutable { arguments ->
@@ -144,6 +216,8 @@ class HttpResponseScriptRuntime {
         const val MAX_LOG_MESSAGES = 100
         const val MAX_LOG_MESSAGE_LENGTH = 4096
         const val MAX_TESTS = 100
+        val GLOBAL_VARIABLE_NAME_PATTERN = Regex("[A-Za-z0-9_.-]+")
+        val HTTP_HEADER_NAME_PATTERN = Regex("""[!#$%&'*+.^_`|~0-9A-Za-z-]+""")
     }
 }
 
@@ -156,6 +230,11 @@ data class HttpResponseScriptExchange(
 )
 
 data class HttpResponseScriptContentType(val mimeType: String?, val charset: String?)
+
+class HttpResponseScriptGlobalState {
+    internal val variables = linkedMapOf<String, String>()
+    internal val headers = linkedMapOf<String, HttpHeader>()
+}
 
 data class HttpResponseScriptTestResult(val name: String, val passed: Boolean, val message: String?)
 

@@ -46,7 +46,7 @@ Place the caret anywhere within a request and choose **Tools | Run HTTP Request 
 
 ### Run all requests in the file
 
-Choose **Tools | Run All HTTP Requests in File**. The plugin validates the complete file before sending anything, then runs requests sequentially. It stops on cancellation or a transport/preparation error. Assertion failures, failed response-handler tests, and response-handler script errors are reported without preventing later requests from running. HTTP error statuses are still displayed as responses.
+Choose **Tools | Run All HTTP Requests in File**. The plugin validates file syntax, response references, and statically available variables before sending anything, then runs requests sequentially. Variables created by response handlers are resolved immediately before their dependent request is sent. It stops on cancellation or a transport/preparation error. Assertion failures, failed response-handler tests, and response-handler script errors are reported without preventing later requests from running. HTTP error statuses are still displayed as responses.
 
 ### View results
 
@@ -191,7 +191,55 @@ A response-handler block starts with `> {%` and ends with `%}`. It is kept out o
 
 Handlers can access `response.status`, `response.body`, `response.headers.valueOf(name)`, `response.headers.valuesOf(name)`, and `response.contentType.mimeType` / `charset`. JSON response bodies with a JSON Content-Type are exposed as JavaScript objects, arrays, and primitives; other bodies are exposed as text. The body capture limit is 1 MiB; if capture fails or exceeds the limit, the handler is skipped and the reason is shown. The read-only `request` object exposes the sent request's `method`, `url`, `headers.valueOf(name)`, `headers.valuesOf(name)`, and text `body`. Request and response headers or bodies may contain secrets or personal data; avoid logging sensitive values. `client.log` and `console.log` write logs. `client.assert` reports an error when called outside a test, `client.test(name, callback)` reports a named pass or failure after the script finishes, and `client.exit()` stops the current handler while still running tests registered before the exit.
 
-The JavaScript context cannot access Java classes, files, processes, native code, or environment variables. Each handler is limited to 1,000,000 statements, 100 named tests, and 100 log messages of up to 4096 characters each. Response cookies, global variables, and script-created variables are not supported yet.
+The JavaScript context cannot access Java classes, files, processes, native code, or environment variables. Each handler is limited to 1,000,000 statements, 100 named tests, and 100 log messages of up to 4096 characters each. Response cookies and script-created variables are not supported yet.
+
+#### Share values and headers between requests
+
+Use `client.global.get`, `set`, `isEmpty`, `clear`, and `clearAll` to share values with later requests in the same Run All execution. `set` accepts strings, numbers, booleans, and `null`; serialize objects with `JSON.stringify` before storing them. Variable precedence is file variables, then global variables, then environment variables. Global headers can be set or cleared with `client.global.headers.set(name, value)` and `client.global.headers.clear(name)`. They apply only to later requests; an explicit header in a request overrides a global header of the same name. State is cleared after each execution and is not saved in request history. If a handler does not provide a referenced global variable, its dependent request is not sent. While global state is active, request details and history retain variable placeholders instead of resolved global values.
+
+For example, capture a token from a login response and send it with the next request:
+
+```http
+### login
+POST https://api.example.test/login
+Content-Type: application/json
+
+{"username":"demo","password":"secret"}
+
+> {%
+client.global.set("authToken", response.body.token);
+client.global.headers.set("Authorization", `Bearer ${response.body.token}`);
+%}
+
+### profile
+GET https://api.example.test/profile
+```
+
+#### Try it with JSONPlaceholder
+
+Run the whole file. The first handler stores the response ID as a global variable and a global header; the next request uses both. Its handler checks that the global header was sent:
+
+```http
+### capturePostId
+GET https://jsonplaceholder.typicode.com/posts/1
+Accept: application/json
+
+> {%
+client.global.set("postId", response.body.id);
+client.global.headers.set("X-Post-Id", response.body.id);
+%}
+
+### getCapturedPost
+GET https://jsonplaceholder.typicode.com/posts/{{postId}}
+Accept: application/json
+
+> {%
+client.test("global header was sent", () => {
+  client.assert(request.headers.valueOf("X-Post-Id") === "1");
+  client.assert(response.body.id === 1);
+});
+%}
+```
 
 Run a simple response check:
 
