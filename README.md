@@ -13,7 +13,25 @@ An independent IntelliJ Platform plugin for running a limited subset of `.http` 
 - Gson 2.11.0
 - SnakeYAML 2.3
 
-Run `./gradlew test buildPlugin verifyPlugin` to run tests, create the plugin ZIP, and check compatibility with the target IDE. The ZIP is written to `build/distributions`. Run `./gradlew runIde` to launch a sandbox IDE with the plugin enabled.
+### Build and verify
+
+From the project root, run the tests, package the plugin, and verify compatibility with the target IDE:
+
+```bash
+./gradlew test buildPlugin verifyPlugin
+```
+
+To package only, run `./gradlew buildPlugin`. The plugin ZIP is written to `build/distributions`; for the current version it is `build/distributions/http-client-ij-0.1.0-SNAPSHOT.zip`.
+
+### Install in IntelliJ IDEA Community Edition
+
+1. Build the ZIP with `./gradlew buildPlugin`.
+2. In IntelliJ IDEA Community Edition, open **Settings | Plugins** (macOS: **IntelliJ IDEA | Settings | Plugins**).
+3. Open the Plugins gear menu and select **Install Plugin from Disk...**.
+4. Select the ZIP from `build/distributions` and confirm.
+5. Restart the IDE when prompted.
+
+To launch a separate sandbox IDE with the plugin enabled instead of installing it into your IDE, run `./gradlew runIde`.
 
 ## Run a request
 
@@ -146,9 +164,9 @@ Request 2 — failingChecks — json $.id == 999 — JSON selector '$.id' did no
 
 A response-handler block starts with `> {%` and ends with `%}`. It is kept out of the request body and runs after the response arrives, before the next request in Run All. Unterminated and duplicate blocks prevent Run All from sending any requests. Handler logs, test results, and script errors appear under **RESPONSE HANDLER** in the output; they are not saved in request history. Failed tests and script errors do not prevent later Run All requests from running.
 
-Handlers can access `response.status` and `response.body`. JSON response bodies with a JSON Content-Type are exposed as JavaScript objects, arrays, and primitives; other bodies are exposed as text. The body capture limit is 1 MiB; if capture fails or exceeds the limit, the handler is skipped and the reason is shown. `client.log` and `console.log` write logs. `client.assert` reports an error when called outside a test, and `client.test(name, callback)` reports a named pass or failure after the script finishes.
+Handlers can access `response.status`, `response.body`, `response.headers.valueOf(name)`, `response.headers.valuesOf(name)`, and `response.contentType.mimeType` / `charset`. JSON response bodies with a JSON Content-Type are exposed as JavaScript objects, arrays, and primitives; other bodies are exposed as text. The body capture limit is 1 MiB; if capture fails or exceeds the limit, the handler is skipped and the reason is shown. The read-only `request` object exposes the sent request's `method`, `url`, `headers.valueOf(name)`, `headers.valuesOf(name)`, and text `body`. Request and response headers or bodies may contain secrets or personal data; avoid logging sensitive values. `client.log` and `console.log` write logs. `client.assert` reports an error when called outside a test, `client.test(name, callback)` reports a named pass or failure after the script finishes, and `client.exit()` stops the current handler while still running tests registered before the exit.
 
-The JavaScript context cannot access Java classes, files, processes, native code, or environment variables. Each handler is limited to 1,000,000 statements, 100 named tests, and 100 log messages of up to 4096 characters each. The response header, cookies, request object, global variables, and script-created variables are not supported yet.
+The JavaScript context cannot access Java classes, files, processes, native code, or environment variables. Each handler is limited to 1,000,000 statements, 100 named tests, and 100 log messages of up to 4096 characters each. Response cookies, global variables, and script-created variables are not supported yet.
 
 Run a simple response check:
 
@@ -229,7 +247,7 @@ The `countriesGraph` request above uses a raw GraphQL document with variables an
 
 Alternatively, use a standard JSON GraphQL request envelope as the body, with `query` and optional `variables` and `operationName` fields. Both forms use the existing file, environment, dynamic, and response variable resolution. Completion includes the `GRAPHQL` request method and `query`/`mutation` operation keywords; schema-aware completion, schema introspection tooling, and subscriptions are out of scope.
 
-Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything; response selectors are checked after their source response arrives and before the dependent request is sent. Header substitutions containing line breaks are rejected. Response-derived values are not included in the dependent request's displayed or saved request details; response previews in history may still contain sensitive data, so review history before sharing. Full JSONPath, script-created variables, relative URLs, external body files, WebSocket, and gRPC requests are not implemented. Response scripts support only `response.status` and `response.body` plus `client.log`/`console.log`, `client.assert`, and `client.test`; see Try response handlers for limitations. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
+Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything; response selectors are checked after their source response arrives and before the dependent request is sent. Header substitutions containing line breaks are rejected. Response-derived values are not included in the dependent request's displayed or saved request details; response previews in history may still contain sensitive data, so review history before sharing. Full JSONPath, script-created variables, relative URLs, external body files, WebSocket, and gRPC requests are not implemented. The response script API is limited to the `response`, `request`, `client.log`/`console.log`, `client.assert`, `client.test`, and `client.exit` members documented in Try response handlers. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
 
 Parser, variable-resolution, environment-loading, and transport tests include response chaining, sequential Run All ordering, cancellation preventing later requests, preflight validation, local HTTP requests, and requests routed through an ephemeral test proxy. Requests use IntelliJ's configured proxy selector and IDE-managed credentials for HTTP Basic proxy challenges. Other proxy-authentication schemes, custom IDE trust-store behavior, and binary response handling are not implemented.
 

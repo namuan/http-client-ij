@@ -1,5 +1,7 @@
 package dev.httpclientij.engine
 
+import dev.httpclientij.core.HttpHeader
+import dev.httpclientij.core.HttpRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -32,6 +34,71 @@ class HttpResponseScriptRuntimeTest {
         assertEquals(listOf("response status 200"), result.logs)
         assertEquals(1, result.tests.size)
         assertEquals("status and body", result.tests.single().name)
+        assertTrue(result.tests.single().passed)
+    }
+
+    @Test
+    fun exposesHeadersContentTypeAndReadOnlyRequestContext() {
+        val request = HttpRequest(
+            name = null,
+            method = "POST",
+            url = "https://example.test/items",
+            httpVersion = null,
+            headers = listOf(HttpHeader("X-Request", "request-header")),
+            body = "request body",
+            bodyStartOffset = null,
+            sourceStart = 0,
+            sourceEnd = 0
+        )
+        val exchange = HttpResponseScriptExchange(
+            responseStatus = 201,
+            responseBody = mapOf("id" to 7),
+            responseHeaders = listOf(
+                HttpHeader("X-Result", "created"),
+                HttpHeader("X-Tag", "one"),
+                HttpHeader("X-Tag", "two")
+            ),
+            contentType = HttpResponseScriptContentType("application/json", "UTF-8"),
+            request = request
+        )
+
+        val result = runtime.execute(
+            """
+                client.test("response and request facade", () => {
+                    client.assert(response.headers.valueOf("x-result") === "created");
+                    client.assert(response.headers.valuesOf("X-Tag").length === 2);
+                    client.assert(response.contentType.mimeType === "application/json");
+                    client.assert(response.contentType.charset === "UTF-8");
+                    client.assert(request.method === "POST");
+                    client.assert(request.url === "https://example.test/items");
+                    client.assert(request.headers.valueOf("x-request") === "request-header");
+                    client.assert(request.body === "request body");
+                });
+            """.trimIndent(),
+            exchange
+        )
+
+        assertNull(result.error)
+        assertTrue(result.tests.single().passed)
+    }
+
+    @Test
+    fun clientExitStopsTheHandlerAndStillRunsTestsRegisteredBeforeExit() {
+        val result = runtime.execute(
+            """
+                client.test("registered test", () => client.assert(true));
+                client.log("before exit");
+                client.exit();
+                client.log("after exit");
+                client.test("unreachable test", () => client.assert(false));
+            """.trimIndent(),
+            200,
+            emptyMap<String, Any>()
+        )
+
+        assertNull(result.error)
+        assertEquals(listOf("before exit"), result.logs)
+        assertEquals(listOf("registered test"), result.tests.map { it.name })
         assertTrue(result.tests.single().passed)
     }
 

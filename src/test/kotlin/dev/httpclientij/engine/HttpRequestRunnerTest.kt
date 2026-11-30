@@ -70,7 +70,10 @@ class HttpRequestRunnerTest {
         server.createContext("/first") { exchange ->
             receivedPaths += exchange.requestURI.path
             receivedRequestBody.set(exchange.requestBody.bufferedReader().use { it.readText() })
-            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            exchange.responseHeaders.add("X-Result", "created")
+            exchange.responseHeaders.add("X-Tag", "one")
+            exchange.responseHeaders.add("X-Tag", "two")
             val body = """{"id":7}""".toByteArray()
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
@@ -95,6 +98,16 @@ Content-Type: application/json
 > {%
 client.log("status", response.status);
 client.test("response body id", () => client.assert(response.body.id === 7));
+client.test("response facade and request context", () => {
+  client.assert(response.headers.valueOf("x-result") === "created");
+  client.assert(response.headers.valuesOf("X-Tag").length === 2);
+  client.assert(response.contentType.mimeType === "application/json");
+  client.assert(response.contentType.charset === "UTF-8");
+  client.assert(request.method === "POST");
+  client.assert(request.url.endsWith("/first"));
+  client.assert(request.headers.valueOf("content-type") === "application/json");
+  client.assert(request.body.trim() === "{\"payload\":\"only\"}");
+});
 client.test("named failing test", () => client.assert(false, "sample failure"));
 %}
 ### second
@@ -106,8 +119,9 @@ GET http://127.0.0.1:${server.address.port}/second
             assertEquals(listOf("/first", "/second"), receivedPaths)
             assertEquals("{\"payload\":\"only\"}\n", receivedRequestBody.get())
             assertContains(result, "LOG: status 200")
-            assertContains(result, "TESTS: 1 passed, 1 failed")
+            assertContains(result, "TESTS: 2 passed, 1 failed")
             assertContains(result, "PASS: response body id")
+            assertContains(result, "PASS: response facade and request context")
             assertContains(result, "FAIL: named failing test — sample failure")
             assertContains(outputAtSecondRequest.get(), "PASS: response body id")
             assertFalse(outputAtSecondRequest.get().contains("Request 2/2"))

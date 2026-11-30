@@ -18,6 +18,7 @@ import dev.httpclientij.core.VariableResolutionResult
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import java.io.InterruptedIOException
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -386,7 +387,7 @@ class HttpRequestRunner(
                 if (response == null) {
                     HttpResponseScriptResult(emptyList(), emptyList(), "Response unavailable; handler was not run.")
                 } else {
-                    runResponseHandler(script, response.statusCode, responseHandlerData)
+                    runResponseHandler(script, response.statusCode, responseHandlerData, transportRequest)
                 }
             }
             val result = formatExchange(requestDetails, responseDetails, responseAssertionResults, responseScriptResult)
@@ -464,7 +465,8 @@ class HttpRequestRunner(
     private fun runResponseHandler(
         script: String,
         responseStatus: Int,
-        responseData: HttpResponseVariableData?
+        responseData: HttpResponseVariableData?,
+        request: HttpRequest
     ): HttpResponseScriptResult {
         if (responseData == null) {
             return HttpResponseScriptResult(emptyList(), emptyList(), "Response data is unavailable; handler was not run.")
@@ -476,7 +478,20 @@ class HttpRequestRunner(
             return HttpResponseScriptResult(emptyList(), emptyList(), "Response body could not be read; script was not run.")
         }
         val contentType = responseData.headers.firstOrNull { it.name.equals("Content-Type", true) }?.value
-        return responseScriptRuntime.execute(script, responseStatus, responseScriptBody(responseData.body, contentType))
+        val parsedContentType = contentType?.toMediaTypeOrNull()
+        return responseScriptRuntime.execute(
+            script,
+            HttpResponseScriptExchange(
+                responseStatus = responseStatus,
+                responseBody = responseScriptBody(responseData.body, contentType),
+                responseHeaders = responseData.headers,
+                contentType = HttpResponseScriptContentType(
+                    parsedContentType?.let { "${it.type}/${it.subtype}" },
+                    parsedContentType?.charset()?.name()
+                ),
+                request = request
+            )
+        )
     }
 
     private fun responseScriptBody(body: String?, contentType: String?): Any? {
