@@ -17,7 +17,7 @@ Run `./gradlew test buildPlugin verifyPlugin` to run tests, create the plugin ZI
 
 ## Run a request
 
-Open a `.http` or `.rest` file, place the caret anywhere within a request, and choose **Tools | Run HTTP Request Under Caret**. You can also click a request's gutter icon and choose **Run Request** (using the saved environment or selecting one to remember) or **Run Request in a different environment** (choose an environment for this request only; the saved choice is unchanged). To execute the whole file, choose **Tools | Run All HTTP Requests in File**. Run All validates the complete file before sending anything, then runs requests sequentially and stops on cancellation or a transport/preparation error. Assertion failures are reported but do not prevent later requests from running. HTTP error statuses are still displayed as responses. Results appear in the **HTTP Client** tool window. Each execution groups request details with the response status, headers, and body preview. Credential-like request and response headers are redacted; request body output is limited to 4096 characters, and response-derived values are withheld from dependent request details. Each executed request/response is also saved as a standalone pretty-printed JSON file under `.idea/http-client-ij/history/`; new records use `schemaVersion: 2` and include `recordedAt`, `request`, `response` or `error`, and assertion results, while existing version 1 records remain unchanged; Run All writes one file per request, and the latest 100 files are retained. Open the **History** tab in the **HTTP Client** tool window to search records, inspect saved requests/responses, replay a request after confirmation, or select two responses and open a side-by-side dialog with status, header, and body differences highlighted. Redacted headers are omitted during replay; records with truncated bodies or unresolved variable references cannot be replayed. History files can contain response-body previews and other sensitive data; dependent requests retain response-reference templates rather than extracted values, so review history before sharing. Choose **Tools | Cancel HTTP Request** to cancel the active request in that project.
+Open a `.http` or `.rest` file, place the caret anywhere within a request, and choose **Tools | Run HTTP Request Under Caret**. You can also click a request's gutter icon and choose **Run Request** (using the saved environment or selecting one to remember) or **Run Request in a different environment** (choose an environment for this request only; the saved choice is unchanged). To execute the whole file, choose **Tools | Run All HTTP Requests in File**. Run All validates the complete file before sending anything, then runs requests sequentially and stops on cancellation or a transport/preparation error. Assertion failures, failed response-handler tests, and response-handler script errors are reported but do not prevent later requests from running. HTTP error statuses are still displayed as responses. Results appear in the **HTTP Client** tool window. Each execution groups request details with the response status, headers, and body preview. Credential-like request and response headers are redacted; request body output is limited to 4096 characters, and response-derived values are withheld from dependent request details. Each executed request/response is also saved as a standalone pretty-printed JSON file under `.idea/http-client-ij/history/`; new records use `schemaVersion: 2` and include `recordedAt`, `request`, `response` or `error`, and assertion results, while existing version 1 records remain unchanged; Run All writes one file per request, and the latest 100 files are retained. Open the **History** tab in the **HTTP Client** tool window to search records, inspect saved requests/responses, replay a request after confirmation, or select two responses and open a side-by-side dialog with status, header, and body differences highlighted. Redacted headers are omitted during replay; records with truncated bodies or unresolved variable references cannot be replayed. History files can contain response-body previews and other sensitive data; dependent requests retain response-reference templates rather than extracted values, so review history before sharing. Choose **Tools | Cancel HTTP Request** to cancel the active request in that project.
 
 ## Try it with JSONPlaceholder
 
@@ -142,6 +142,49 @@ Request 2 — failingChecks — status == 201 — Expected status == 201, got 20
 Request 2 — failingChecks — json $.id == 999 — JSON selector '$.id' did not match the expected value.
 ```
 
+### Try response handlers
+
+A response-handler block starts with `> {%` and ends with `%}`. It is kept out of the request body and runs after the response arrives, before the next request in Run All. Unterminated and duplicate blocks prevent Run All from sending any requests. Handler logs, test results, and script errors appear under **RESPONSE HANDLER** in the output; they are not saved in request history. Failed tests and script errors do not prevent later Run All requests from running.
+
+Handlers can access `response.status` and `response.body`. JSON response bodies with a JSON Content-Type are exposed as JavaScript objects, arrays, and primitives; other bodies are exposed as text. The body capture limit is 1 MiB; if capture fails or exceeds the limit, the handler is skipped and the reason is shown. `client.log` and `console.log` write logs. `client.assert` reports an error when called outside a test, and `client.test(name, callback)` reports a named pass or failure after the script finishes.
+
+The JavaScript context cannot access Java classes, files, processes, native code, or environment variables. Each handler is limited to 1,000,000 statements, 100 named tests, and 100 log messages of up to 4096 characters each. The response header, cookies, request object, global variables, and script-created variables are not supported yet.
+
+Run a simple response check:
+
+```http
+### inspectPost
+GET https://jsonplaceholder.typicode.com/posts/1
+Accept: application/json
+
+> {%
+client.log("status", response.status);
+client.test("post id is 1", () => client.assert(response.body.id === 1));
+%}
+```
+
+A handler can follow a request body without becoming part of the body:
+
+```http
+### createPostWithHandler
+POST https://jsonplaceholder.typicode.com/posts
+Accept: application/json
+Content-Type: application/json
+
+{
+  "title": "A sample post",
+  "body": "Created from an IntelliJ HTTP file",
+  "userId": 1
+}
+
+> {%
+client.test("created post has an id", () => {
+  client.assert(response.status === 201);
+  client.assert(response.body.id === 101);
+});
+%}
+```
+
 ### Try dynamic variables
 
 Dynamic values can supply unique identifiers, timestamps, and random test data without file or environment declarations. Repeated uses of the same expression within one request share a value; each request execution generates fresh values.
@@ -186,7 +229,7 @@ The `countriesGraph` request above uses a raw GraphQL document with variables an
 
 Alternatively, use a standard JSON GraphQL request envelope as the body, with `query` and optional `variables` and `operationName` fields. Both forms use the existing file, environment, dynamic, and response variable resolution. Completion includes the `GRAPHQL` request method and `query`/`mutation` operation keywords; schema-aware completion, schema introspection tooling, and subscriptions are out of scope.
 
-Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything; response selectors are checked after their source response arrives and before the dependent request is sent. Header substitutions containing line breaks are rejected. Response-derived values are not included in the dependent request's displayed or saved request details; response previews in history may still contain sensitive data, so review history before sharing. Full JSONPath, script-created variables, relative URLs, external body files, scripting, WebSocket, and gRPC requests are not implemented. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
+Unresolved, cyclic, malformed, and unsupported variable references block execution. All requests and variable substitutions are validated before Run All sends anything; response selectors are checked after their source response arrives and before the dependent request is sent. Header substitutions containing line breaks are rejected. Response-derived values are not included in the dependent request's displayed or saved request details; response previews in history may still contain sensitive data, so review history before sharing. Full JSONPath, script-created variables, relative URLs, external body files, WebSocket, and gRPC requests are not implemented. Response scripts support only `response.status` and `response.body` plus `client.log`/`console.log`, `client.assert`, and `client.test`; see Try response handlers for limitations. Redirects are not followed. Requests have 10-second connect, 30-second read, and 60-second total timeouts. The response preview is limited to 4096 bytes. Network failures show the exception type without its message to avoid exposing request URLs or secrets in diagnostics.
 
 Parser, variable-resolution, environment-loading, and transport tests include response chaining, sequential Run All ordering, cancellation preventing later requests, preflight validation, local HTTP requests, and requests routed through an ephemeral test proxy. Requests use IntelliJ's configured proxy selector and IDE-managed credentials for HTTP Basic proxy challenges. Other proxy-authentication schemes, custom IDE trust-store behavior, and binary response handling are not implemented.
 

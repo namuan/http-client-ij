@@ -8,6 +8,7 @@ object HttpRequestParser {
     private val separatorPattern = Regex("""^\s*###(?:\s+(.*))?\s*$""")
     private val variablePattern = Regex("""\{\{[^{}]*}}""")
     private val fileVariablePattern = Regex("""^[ \t]*@[A-Za-z0-9_.-]+[ \t]*=.*$""")
+    private val responseHandlerStartPattern = Regex("""^[ \t]*>[ \t]*\{%""")
     private val specialMethods = setOf("GRPC", "WEBSOCKET")
 
     fun parseAll(source: String): List<RequestParseResult> {
@@ -101,7 +102,13 @@ object HttpRequestParser {
             index++
         }
 
-        val body = bodyStart?.let { source.substring(it, segment.rangeEnd) }
+        val handler = when (val parsed = parseResponseHandler(source, lines, bodyStart, segment.rangeEnd)) {
+            HandlerParseResult.None -> null
+            is HandlerParseResult.Success -> parsed.handler
+            is HandlerParseResult.Failure -> return RequestParseResult.Failure(parsed.message, parsed.offset)
+        }
+        val bodyEnd = handler?.bodyEndOffset ?: segment.rangeEnd
+        val body = bodyStart?.let { source.substring(it, bodyEnd) }
         return RequestParseResult.Success(
             HttpRequest(
                 name = segment.name,
@@ -113,9 +120,61 @@ object HttpRequestParser {
                 bodyStartOffset = bodyStart,
                 sourceStart = segment.rangeStart,
                 sourceEnd = segment.rangeEnd,
-                assertions = assertions
+                assertions = assertions,
+                responseHandler = handler?.source,
+                responseHandlerStartOffset = handler?.sourceOffset
             )
         )
+    }
+
+    private fun parseResponseHandler(
+        source: String,
+        lines: List<SourceLine>,
+        bodyStart: Int?,
+        segmentEnd: Int
+    ): HandlerParseResult {
+        if (bodyStart == null) return HandlerParseResult.None
+        val openingIndex = lines.indexOfFirst { it.start >= bodyStart && responseHandlerStartPattern.containsMatchIn(it.text) }
+        if (openingIndex < 0) return HandlerParseResult.None
+        val openingLine = lines[openingIndex]
+        val openingMatch = responseHandlerStartPattern.find(openingLine.text)!!
+        val sourceOffset = openingLine.start + openingMatch.range.last + 1
+        val openingLineClose = openingLine.text.lastIndexOf("%}")
+            .takeIf { it >= openingMatch.range.last + 1 && openingLine.text.substring(it + 2).isBlank() }
+        val closingLineIndex = if (openingLineClose != null) {
+            openingIndex
+        } else {
+            (openingIndex + 1 until lines.size).firstOrNull { lines[it].text.trim() == "%}" }
+                ?: return HandlerParseResult.Failure("Unterminated response handler; expected '%}'.", openingLine.start)
+        }
+        val closingLine = lines[closingLineIndex]
+        val closingOffset = if (closingLineIndex == openingIndex) {
+            openingLine.start + openingLineClose!!
+        } else {
+            closingLine.start + closingLine.text.indexOf("%}")
+        }
+        val handlerEndOffset = closingOffset + 2
+        val inlineTrailingContent = source.substring(handlerEndOffset, closingLine.start + closingLine.text.length)
+        if (inlineTrailingContent.isNotBlank()) {
+            return HandlerParseResult.Failure("Unexpected content after response handler closing delimiter.", handlerEndOffset)
+        }
+        val trailingLines = lines.filter { it.start >= closingLine.end && it.start < segmentEnd }
+        for (line in trailingLines) {
+            if (responseHandlerStartPattern.containsMatchIn(line.text)) {
+                return HandlerParseResult.Failure("Only one response handler is allowed per request.", line.start)
+            }
+            if (!line.text.isBlank() && !isComment(line.text)) {
+                return HandlerParseResult.Failure("Unexpected content after response handler.", line.start)
+            }
+        }
+        val previousLine = lines.getOrNull(openingIndex - 1)
+        val bodyEndOffset = if (previousLine != null && previousLine.start >= bodyStart && previousLine.text.isBlank()) {
+            previousLine.start
+        } else {
+            openingLine.start
+        }
+        val handlerSource = source.substring(sourceOffset, closingOffset)
+        return HandlerParseResult.Success(ParsedResponseHandler(handlerSource, sourceOffset, bodyEndOffset))
     }
 
     private fun segments(source: String): List<Segment> {
@@ -175,4 +234,12 @@ object HttpRequestParser {
     )
 
     private data class SourceLine(val text: String, val start: Int, val end: Int)
+
+    private data class ParsedResponseHandler(val source: String, val sourceOffset: Int, val bodyEndOffset: Int)
+
+    private sealed interface HandlerParseResult {
+        data object None : HandlerParseResult
+        data class Success(val handler: ParsedResponseHandler) : HandlerParseResult
+        data class Failure(val message: String, val offset: Int) : HandlerParseResult
+    }
 }

@@ -23,6 +23,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.yaml:snakeyaml:2.3")
+    implementation("org.graalvm.polyglot:polyglot:24.1.2")
+    runtimeOnly("org.graalvm.polyglot:js-community:24.1.2")
     testImplementation(kotlin("test-junit5"))
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.11.4")

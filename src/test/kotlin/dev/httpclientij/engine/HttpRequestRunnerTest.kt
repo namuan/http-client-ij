@@ -61,6 +61,137 @@ class HttpRequestRunnerTest {
     }
 
     @Test
+    fun executesResponseHandlersBeforeNextRequestAndReportsLogsAndTests() {
+        val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
+        val receivedRequestBody = AtomicReference("")
+        val progressOutput = AtomicReference("")
+        val outputAtSecondRequest = AtomicReference("")
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/first") { exchange ->
+            receivedPaths += exchange.requestURI.path
+            receivedRequestBody.set(exchange.requestBody.bufferedReader().use { it.readText() })
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val body = """{"id":7}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/second") { exchange ->
+            receivedPaths += exchange.requestURI.path
+            outputAtSecondRequest.set(progressOutput.get())
+            exchange.sendResponseHeaders(204, -1)
+            exchange.close()
+        }
+        server.start()
+        val history = mutableListOf<HttpHistoryRecord>()
+        val runner = HttpRequestRunner(historyRecorder = history::add)
+        try {
+            val source = """### first
+POST http://127.0.0.1:${server.address.port}/first
+Accept: application/json
+Content-Type: application/json
+
+{"payload":"only"}
+
+> {%
+client.log("status", response.status);
+client.test("response body id", () => client.assert(response.body.id === 7));
+client.test("named failing test", () => client.assert(false, "sample failure"));
+%}
+### second
+GET http://127.0.0.1:${server.address.port}/second
+"""
+
+            val result = runner.executeAll(source) { progressOutput.set(it) }
+
+            assertEquals(listOf("/first", "/second"), receivedPaths)
+            assertEquals("{\"payload\":\"only\"}\n", receivedRequestBody.get())
+            assertContains(result, "LOG: status 200")
+            assertContains(result, "TESTS: 1 passed, 1 failed")
+            assertContains(result, "PASS: response body id")
+            assertContains(result, "FAIL: named failing test — sample failure")
+            assertContains(outputAtSecondRequest.get(), "PASS: response body id")
+            assertFalse(outputAtSecondRequest.get().contains("Request 2/2"))
+            assertEquals(2, history.size)
+            assertEquals("{\"payload\":\"only\"}\n", history.first().request.bodyPreview)
+            assertTrue(history.all { it.error == null })
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun reportsScriptErrorsWithoutStoppingLaterRequestsOrSavingThemToHistory() {
+        val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            receivedPaths += exchange.requestURI.path
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        val history = mutableListOf<HttpHistoryRecord>()
+        val runner = HttpRequestRunner(historyRecorder = history::add)
+        try {
+            val source = """### failing
+GET http://127.0.0.1:${server.address.port}/first
+
+> {% throw new Error("handler failed"); %}
+### next
+GET http://127.0.0.1:${server.address.port}/second
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertEquals(listOf("/first", "/second"), receivedPaths)
+            assertContains(result, "SCRIPT ERROR:")
+            assertContains(result, "handler failed")
+            assertEquals(2, history.size)
+            assertTrue(history.all { it.error == null })
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun skipsResponseHandlerWhenResponseBodyExceedsCaptureLimit() {
+        val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
+        val largeBody = ByteArray(1_048_577) { 'x'.code.toByte() }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/large") { exchange ->
+            receivedPaths += exchange.requestURI.path
+            exchange.sendResponseHeaders(200, largeBody.size.toLong())
+            exchange.responseBody.use { it.write(largeBody) }
+        }
+        server.createContext("/next") { exchange ->
+            receivedPaths += exchange.requestURI.path
+            exchange.sendResponseHeaders(204, -1)
+            exchange.close()
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val source = """### large
+GET http://127.0.0.1:${server.address.port}/large
+
+> {% client.log("must not run"); %}
+### next
+GET http://127.0.0.1:${server.address.port}/next
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertEquals(listOf("/large", "/next"), receivedPaths)
+            assertContains(result, "Response body exceeds the 1 MiB handler limit")
+            assertFalse(result.contains("must not run"))
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun executesGraphQlQueryAsPostWithResolvedVariablesAndOperationName() {
         val receivedMethod = AtomicReference<String>()
         val receivedHeaders = AtomicReference<Map<String, String>>()

@@ -106,7 +106,7 @@ class HttpTransport(
             source.request(RESPONSE_VARIABLE_BODY_LIMIT + 1L)
             val tooLarge = source.buffer.size > RESPONSE_VARIABLE_BODY_LIMIT
             (if (tooLarge) null else source.buffer.clone().readUtf8()) to tooLarge
-        }.getOrNull() ?: return HttpResponseVariableData(headers, null, false)
+        }.getOrElse { return HttpResponseVariableData(headers, null, false, true) }
         return HttpResponseVariableData(headers, capturedBody.first, capturedBody.second)
     }
 

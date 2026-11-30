@@ -73,4 +73,50 @@ class HttpRequestParserTest {
         assertEquals(source.indexOf("not-a-header"), result.offset)
         assertTrue(result.message.contains("header"))
     }
+
+    @Test
+    fun parsesInlineResponseHandlerWithoutAddingItToTheBody() {
+        val source = "GET https://example.test/items\n\n> {% client.log(\"done\"); %}\n"
+
+        val request = assertIs<RequestParseResult.Success>(HttpRequestParser.parseAt(source, 0)).request
+
+        assertEquals("", request.body)
+        assertEquals(" client.log(\"done\"); ", request.responseHandler)
+        assertEquals(source.indexOf(" client.log"), request.responseHandlerStartOffset)
+    }
+
+    @Test
+    fun separatesMultilineHandlerFromRequestBodyAndNextRequest() {
+        val source = "POST https://example.test/items\nContent-Type: application/json\n\n{\"message\":\"hello\"}\n\n> {%\nclient.log(response.status);\n%}\n### next\nGET https://example.test/items/1\n"
+
+        val requests = HttpRequestParser.parseAll(source).map { assertIs<RequestParseResult.Success>(it).request }
+
+        assertEquals("{\"message\":\"hello\"}\n", requests.first().body)
+        assertEquals("\nclient.log(response.status);\n", requests.first().responseHandler)
+        assertEquals(source.indexOf("\nclient.log"), requests.first().responseHandlerStartOffset)
+        assertEquals("GET", requests.last().method)
+        assertEquals(null, requests.last().responseHandler)
+    }
+
+    @Test
+    fun rejectsUnterminatedResponseHandlerBeforeRunAllCanProceed() {
+        val source = "GET https://example.test/first\n### second\nGET https://example.test/second\n\n> {%\nclient.log(1);\n"
+
+        val results = HttpRequestParser.parseAll(source)
+
+        assertIs<RequestParseResult.Success>(results.first())
+        val failure = assertIs<RequestParseResult.Failure>(results.last())
+        assertTrue(failure.message.contains("Unterminated response handler"))
+        assertEquals(source.indexOf("> {%"), failure.offset)
+    }
+
+    @Test
+    fun rejectsDuplicateResponseHandlers() {
+        val source = "GET https://example.test/\n\n> {% client.log(1); %}\n> {% client.log(2); %}\n"
+
+        val failure = assertIs<RequestParseResult.Failure>(HttpRequestParser.parseAt(source, 0))
+
+        assertTrue(failure.message.contains("Only one response handler"))
+        assertEquals(source.lastIndexOf("> {%"), failure.offset)
+    }
 }

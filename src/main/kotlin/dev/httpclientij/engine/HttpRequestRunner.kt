@@ -15,6 +15,8 @@ import dev.httpclientij.core.HttpResponseVariableResolver
 import dev.httpclientij.core.HttpResponseVariableValueResult
 import dev.httpclientij.core.RequestParseResult
 import dev.httpclientij.core.VariableResolutionResult
+import com.google.gson.JsonElement
+import com.google.gson.JsonParser
 import okhttp3.Call
 import java.io.InterruptedIOException
 import java.time.Instant
@@ -25,7 +27,8 @@ import java.util.concurrent.atomic.AtomicReference
 class HttpRequestRunner(
     private val transport: HttpTransport = HttpTransport(),
     private val environmentLoader: HttpEnvironmentLoader = HttpEnvironmentLoader(),
-    private val historyRecorder: (HttpHistoryRecord) -> Unit = {}
+    private val historyRecorder: (HttpHistoryRecord) -> Unit = {},
+    private val responseScriptRuntime: HttpResponseScriptRuntime = HttpResponseScriptRuntime()
 ) {
     private val activeSession = AtomicReference<Session?>()
 
@@ -332,23 +335,26 @@ class HttpRequestRunner(
             val started = System.nanoTime()
             var failureMessage: String? = null
             var capturedResponseData: Pair<String, HttpResponseVariableData>? = null
+            var responseHandlerData: HttpResponseVariableData? = null
             var responseAssertionResults = emptyList<HttpResponseAssertionResult>()
             val response = try {
                 call.execute().use { result ->
                     val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                     val snapshot = transport.responseSnapshot(result, elapsedMillis)
                     val requestName = request.name
-                    val needsResponseData = request.assertions.isNotEmpty() ||
+                    val hasResponseHandler = request.responseHandler != null
+                    val needsResponseData = hasResponseHandler || request.assertions.isNotEmpty() ||
                         requestName != null && plan.lastReferenceIndex[requestName]?.let { it > index } == true
                     val responseData = if (needsResponseData) {
                         transport.responseVariableData(
                             result,
-                            request.assertions.any { it is HttpResponseAssertion.Json } ||
+                            hasResponseHandler || request.assertions.any { it is HttpResponseAssertion.Json } ||
                                 requestName?.let { it in plan.bodyReferenceNames } == true
                         )
                     } else {
                         null
                     }
+                    if (hasResponseHandler) responseHandlerData = responseData
                     if (responseData != null && request.assertions.isNotEmpty()) {
                         responseAssertionResults = HttpResponseAssertionEvaluator.evaluate(
                             request.assertions,
@@ -376,7 +382,14 @@ class HttpRequestRunner(
             capturedResponseData?.let { (name, data) -> responseDataByName[name] = data }
             val responseDetails = response?.let(transport::formatResponse)
                 ?: "RESPONSE\n------\n${failureMessage.orEmpty()}"
-            val result = formatExchange(requestDetails, responseDetails, responseAssertionResults)
+            val responseScriptResult = request.responseHandler?.let { script ->
+                if (response == null) {
+                    HttpResponseScriptResult(emptyList(), emptyList(), "Response unavailable; handler was not run.")
+                } else {
+                    runResponseHandler(script, response.statusCode, responseHandlerData)
+                }
+            }
+            val result = formatExchange(requestDetails, responseDetails, responseAssertionResults, responseScriptResult)
             val withinOutputLimit = appendResult(output, index, requests.size, request.name, result)
             progressHandler(output.toString())
             if (!withinOutputLimit) return finish()
@@ -416,7 +429,8 @@ class HttpRequestRunner(
     private fun formatExchange(
         requestDetails: String,
         responseDetails: String,
-        assertions: List<HttpResponseAssertionResult> = emptyList()
+        assertions: List<HttpResponseAssertionResult> = emptyList(),
+        responseScript: HttpResponseScriptResult? = null
     ): String = buildString {
         append(requestDetails).append("\n\n").append(responseDetails)
         if (assertions.isNotEmpty()) {
@@ -427,6 +441,66 @@ class HttpRequestRunner(
                 append('\n')
             }
         }
+        responseScript?.let { script ->
+            append("\n\nRESPONSE HANDLER\n----------------\n")
+            if (script.logs.isEmpty() && script.tests.isEmpty() && script.error == null) {
+                append("Completed with no logs or tests.\n")
+            }
+            script.logs.forEach { append("LOG: ").append(it).append('\n') }
+            if (script.tests.isNotEmpty()) {
+                val passed = script.tests.count { it.passed }
+                append("TESTS: ").append(passed).append(" passed, ")
+                    .append(script.tests.size - passed).append(" failed\n")
+                script.tests.forEach { test ->
+                    append(if (test.passed) "PASS: " else "FAIL: ").append(test.name)
+                    test.message?.let { append(" — ").append(it) }
+                    append('\n')
+                }
+            }
+            script.error?.let { append("SCRIPT ERROR: ").append(it).append('\n') }
+        }
+    }
+
+    private fun runResponseHandler(
+        script: String,
+        responseStatus: Int,
+        responseData: HttpResponseVariableData?
+    ): HttpResponseScriptResult {
+        if (responseData == null) {
+            return HttpResponseScriptResult(emptyList(), emptyList(), "Response data is unavailable; handler was not run.")
+        }
+        if (responseData.bodyTooLarge) {
+            return HttpResponseScriptResult(emptyList(), emptyList(), "Response body exceeds the 1 MiB handler limit; script was not run.")
+        }
+        if (responseData.bodyCaptureFailed) {
+            return HttpResponseScriptResult(emptyList(), emptyList(), "Response body could not be read; script was not run.")
+        }
+        val contentType = responseData.headers.firstOrNull { it.name.equals("Content-Type", true) }?.value
+        return responseScriptRuntime.execute(script, responseStatus, responseScriptBody(responseData.body, contentType))
+    }
+
+    private fun responseScriptBody(body: String?, contentType: String?): Any? {
+        if (body == null) return null
+        val mediaType = contentType?.substringBefore(';')?.trim()?.lowercase()
+        if (mediaType != "application/json" && mediaType != "text/json" && mediaType?.endsWith("+json") != true) {
+            return body
+        }
+        val json = runCatching { JsonParser.parseString(body) }.getOrNull() ?: return body
+        return json.toScriptValue()
+    }
+
+    private fun JsonElement.toScriptValue(): Any? = when {
+        isJsonNull -> null
+        isJsonObject -> asJsonObject.entrySet().associate { it.key to it.value.toScriptValue() }
+        isJsonArray -> asJsonArray.map { it.toScriptValue() }
+        isJsonPrimitive -> asJsonPrimitive.run {
+            when {
+                isBoolean -> asBoolean
+                isNumber -> asString.toLongOrNull() ?: asString.toDoubleOrNull() ?: asString
+                else -> asString
+            }
+        }
+        else -> null
     }
 
     private fun appendResult(output: StringBuilder, index: Int, total: Int, name: String?, result: String): Boolean {

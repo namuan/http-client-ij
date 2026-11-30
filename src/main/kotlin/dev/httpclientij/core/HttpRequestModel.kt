@@ -12,7 +12,9 @@ data class HttpRequest(
     val bodyStartOffset: Int?,
     val sourceStart: Int,
     val sourceEnd: Int,
-    val assertions: List<HttpResponseAssertion> = emptyList()
+    val assertions: List<HttpResponseAssertion> = emptyList(),
+    val responseHandler: String? = null,
+    val responseHandlerStartOffset: Int? = null
 )
 
 sealed interface RequestParseResult {

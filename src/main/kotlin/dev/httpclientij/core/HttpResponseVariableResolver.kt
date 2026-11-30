@@ -18,7 +18,8 @@ internal data class HttpResponseVariableReference(
 internal data class HttpResponseVariableData(
     val headers: List<HttpHeader>,
     val body: String?,
-    val bodyTooLarge: Boolean
+    val bodyTooLarge: Boolean,
+    val bodyCaptureFailed: Boolean = false
 )
 
 internal sealed interface HttpResponseReferencesResult {
