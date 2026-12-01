@@ -1,5 +1,6 @@
 package dev.httpclientij.cli
 
+import com.google.gson.Gson
 import dev.httpclientij.engine.HttpRequestRunner
 import dev.httpclientij.engine.HttpTransport
 import java.io.PrintStream
@@ -14,14 +15,14 @@ object HttpClientCli {
     }
 
     fun run(args: Array<String>, output: PrintStream, error: PrintStream): Int {
+        val outputFormat = requestedOutputFormat(args.toList())
         when (val parsed = parseArguments(args.toList())) {
             is CliArgumentsResult.Help -> {
-                output.println(USAGE)
+                emitResult(outputFormat, USAGE, true, 0, output, error)
                 return 0
             }
             is CliArgumentsResult.Failure -> {
-                error.println(parsed.message)
-                error.println(USAGE)
+                emitResult(outputFormat, parsed.message, false, 2, output, error, usageOnError = true)
                 return 2
             }
             is CliArgumentsResult.Success -> return execute(parsed.arguments, output, error)
@@ -31,11 +32,18 @@ object HttpClientCli {
     private fun execute(arguments: CliArguments, output: PrintStream, error: PrintStream): Int {
         val file = arguments.file.toAbsolutePath().normalize()
         if (!Files.isRegularFile(file)) {
-            error.println("HTTP file not found: $file")
+            emitResult(arguments.outputFormat, "HTTP file not found: $file", false, 2, output, error)
             return 2
         }
         val source = runCatching { Files.readString(file) }.getOrElse { failure ->
-            error.println("Cannot read HTTP file: ${failure.message ?: failure.javaClass.simpleName}")
+            emitResult(
+                arguments.outputFormat,
+                "Cannot read HTTP file: ${failure.message ?: failure.javaClass.simpleName}",
+                false,
+                2,
+                output,
+                error
+            )
             return 2
         }
         val workingDirectory = Path.of("").toAbsolutePath().normalize()
@@ -56,10 +64,12 @@ object HttpClientCli {
                 projectRoot.toString(),
                 arguments.environment
             ) {}
-            output.println(result.output)
-            if (result.successful) 0 else 1
+            val exitCode = if (result.successful) 0 else 1
+            emitResult(arguments.outputFormat, result.output, result.successful, exitCode, output, error)
+            exitCode
         } catch (failure: Exception) {
-            error.println("HTTP run failed: ${failure.message ?: failure.javaClass.simpleName}")
+            val message = "HTTP run failed: ${failure.message ?: failure.javaClass.simpleName}"
+            emitResult(arguments.outputFormat, message, false, 1, output, error)
             1
         } finally {
             runner.dispose()
@@ -73,6 +83,8 @@ object HttpClientCli {
         var file: Path? = null
         var environment: String? = null
         var projectRoot: Path? = null
+        var outputFormat = CliOutputFormat.TEXT
+        var formatWasSpecified = false
         var connectTimeoutSeconds = HttpTransport.DEFAULT_CONNECT_TIMEOUT_SECONDS
         var readTimeoutSeconds = HttpTransport.DEFAULT_READ_TIMEOUT_SECONDS
         var callTimeoutSeconds = HttpTransport.DEFAULT_CALL_TIMEOUT_SECONDS
@@ -101,6 +113,16 @@ object HttpClientCli {
                     }
                     index += 2
                 }
+                "--format" -> {
+                    if (formatWasSpecified) return CliArgumentsResult.Failure("--format may only be specified once.")
+                    formatWasSpecified = true
+                    outputFormat = when (arguments.getOrNull(index + 1)) {
+                        "text" -> CliOutputFormat.TEXT
+                        "json" -> CliOutputFormat.JSON
+                        else -> return CliArgumentsResult.Failure("--format must be 'text' or 'json'.")
+                    }
+                    index += 2
+                }
                 "--project-root" -> {
                     val value = arguments.getOrNull(index + 1)
                         ?: return CliArgumentsResult.Failure("Missing value for --project-root.")
@@ -122,7 +144,15 @@ object HttpClientCli {
         }
         return file?.let {
             CliArgumentsResult.Success(
-                CliArguments(it, environment, projectRoot, connectTimeoutSeconds, readTimeoutSeconds, callTimeoutSeconds)
+                CliArguments(
+                    it,
+                    environment,
+                    projectRoot,
+                    outputFormat,
+                    connectTimeoutSeconds,
+                    readTimeoutSeconds,
+                    callTimeoutSeconds
+                )
             )
         }
             ?: CliArgumentsResult.Failure("An HTTP file path is required.")
@@ -135,10 +165,41 @@ object HttpClientCli {
         val file: Path,
         val environment: String?,
         val projectRoot: Path?,
+        val outputFormat: CliOutputFormat,
         val connectTimeoutSeconds: Long,
         val readTimeoutSeconds: Long,
         val callTimeoutSeconds: Long
     )
+
+    private fun requestedOutputFormat(arguments: List<String>): CliOutputFormat =
+        if (arguments.windowed(2).any { it[0] == "--format" && it[1] == "json" }) CliOutputFormat.JSON
+        else CliOutputFormat.TEXT
+
+    private fun emitResult(
+        format: CliOutputFormat,
+        outputText: String,
+        successful: Boolean,
+        exitCode: Int,
+        output: PrintStream,
+        error: PrintStream,
+        usageOnError: Boolean = false
+    ) {
+        if (format == CliOutputFormat.JSON) {
+            output.println(Gson().toJson(CliOutput(successful, exitCode, outputText)))
+        } else if (exitCode == 2) {
+            error.println(outputText)
+            if (usageOnError) error.println(USAGE)
+        } else {
+            output.println(outputText)
+        }
+    }
+
+    private data class CliOutput(val successful: Boolean, val exitCode: Int, val output: String)
+
+    private enum class CliOutputFormat {
+        TEXT,
+        JSON
+    }
 
     private sealed interface CliArgumentsResult {
         data object Help : CliArgumentsResult
@@ -146,5 +207,5 @@ object HttpClientCli {
         data class Success(val arguments: CliArguments) : CliArgumentsResult
     }
 
-    private const val USAGE = "Usage: cli <file.http> [--env <name>] [--project-root <directory>] [--connect-timeout-seconds <1..3600>] [--read-timeout-seconds <1..3600>] [--call-timeout-seconds <1..3600>]"
+    private const val USAGE = "Usage: cli <file.http> [--env <name>] [--project-root <directory>] [--format <text|json>] [--connect-timeout-seconds <1..3600>] [--read-timeout-seconds <1..3600>] [--call-timeout-seconds <1..3600>]"
 }

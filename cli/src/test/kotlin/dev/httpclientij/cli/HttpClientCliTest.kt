@@ -1,5 +1,6 @@
 package dev.httpclientij.cli
 
+import com.google.gson.JsonParser
 import com.sun.net.httpserver.HttpServer
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -46,19 +47,34 @@ class HttpClientCliTest {
             assertContains(successfulOutput.toString(), "HTTP 200")
             assertTrue(successfulError.toString().isEmpty())
 
+            val jsonOutput = ByteArrayOutputStream()
+            val jsonCode = HttpClientCli.run(
+                arrayOf(successfulFile.toString(), "--format", "json"),
+                PrintStream(jsonOutput),
+                PrintStream(ByteArrayOutputStream())
+            )
+            val successfulJson = JsonParser.parseString(jsonOutput.toString()).asJsonObject
+            assertEquals(0, jsonCode)
+            assertEquals(true, successfulJson.get("successful").asBoolean)
+            assertEquals(0, successfulJson.get("exitCode").asInt)
+            assertContains(successfulJson.get("output").asString, "HTTP 200")
+
             val failedFile = tempDirectory.resolve("failure.http")
             failedFile.toFile().writeText(
                 "# @assert status == 201\nGET http://127.0.0.1:${server.address.port}/"
             )
             val failedOutput = ByteArrayOutputStream()
             val failedCode = HttpClientCli.run(
-                arrayOf(failedFile.toString()),
+                arrayOf(failedFile.toString(), "--format", "json"),
                 PrintStream(failedOutput),
                 PrintStream(ByteArrayOutputStream())
             )
+            val failedJson = JsonParser.parseString(failedOutput.toString()).asJsonObject
 
             assertEquals(1, failedCode)
-            assertContains(failedOutput.toString(), "FAIL status == 201")
+            assertEquals(false, failedJson.get("successful").asBoolean)
+            assertEquals(1, failedJson.get("exitCode").asInt)
+            assertContains(failedJson.get("output").asString, "FAIL status == 201")
         } finally {
             server.stop(0)
         }
@@ -106,6 +122,23 @@ class HttpClientCliTest {
 
         assertEquals(2, exitCode)
         assertContains(error.toString(), "--call-timeout-seconds must be an integer from 1 to 3600.")
+    }
+
+    @Test
+    fun emitsMachineReadableArgumentErrorsWhenJsonWasRequested() {
+        val output = ByteArrayOutputStream()
+
+        val exitCode = HttpClientCli.run(
+            arrayOf("--format", "json", "--unknown"),
+            PrintStream(output),
+            PrintStream(ByteArrayOutputStream())
+        )
+        val result = JsonParser.parseString(output.toString()).asJsonObject
+
+        assertEquals(2, exitCode)
+        assertEquals(false, result.get("successful").asBoolean)
+        assertEquals(2, result.get("exitCode").asInt)
+        assertContains(result.get("output").asString, "Unknown option: --unknown")
     }
 
     @Test

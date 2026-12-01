@@ -89,7 +89,13 @@ Each timeout must be an integer from 1 to 3600 seconds. Defaults are 10 seconds 
 ./gradlew :cli:run --args='jsonplaceholder.http --env live --project-root .'
 ```
 
-On Windows, use `cli\build\install\cli\bin\cli.bat` instead of the Unix script. Output is readable text. Exit code `0` means requests completed without preparation, transport, assertion, or response-handler failures; `1` means one of those failures occurred; `2` means invalid CLI arguments or an unreadable/missing file. HTTP error statuses alone do not fail a run unless an assertion checks them. Sensitive-looking headers are redacted in output; credentials interpolated into URLs or bodies may still appear, so treat output as sensitive. Graceful signal cancellation and JSON output are not supported yet.
+Add `--format json` to emit a JSON object containing `successful`, `exitCode`, and the readable result in `output`:
+
+```bash
+cli/build/install/cli/bin/cli jsonplaceholder.http --env live --format json
+```
+
+On Windows, use `cli\build\install\cli\bin\cli.bat` instead of the Unix script. Text is the default output format. Exit code `0` means requests completed without preparation, transport, assertion, or response-handler failures; `1` means one of those failures occurred; `2` means invalid CLI arguments or an unreadable/missing file. HTTP error statuses alone do not fail a run unless an assertion checks them. Sensitive-looking headers are redacted in output; credentials interpolated into URLs or bodies may still appear, so treat output as sensitive. Graceful signal cancellation is not supported yet.
 
 ## Try it with JSONPlaceholder
 
