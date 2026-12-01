@@ -17,16 +17,25 @@ import java.util.concurrent.TimeUnit
 
 class HttpTransport(
     ideProxySelector: ProxySelector? = null,
-    ideProxyAuthenticator: Authenticator? = null
+    ideProxyAuthenticator: Authenticator? = null,
+    connectTimeoutSeconds: Long = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    readTimeoutSeconds: Long = DEFAULT_READ_TIMEOUT_SECONDS,
+    callTimeoutSeconds: Long = DEFAULT_CALL_TIMEOUT_SECONDS
 ) {
+    init {
+        require(connectTimeoutSeconds > 0)
+        require(readTimeoutSeconds > 0)
+        require(callTimeoutSeconds > 0)
+    }
+
     private val client = OkHttpClient.Builder()
         .apply {
             ideProxySelector?.let { proxySelector(it) }
             ideProxyAuthenticator?.let { proxyAuthenticator(it) }
         }
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .callTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
+        .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+        .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
         .followRedirects(false)
         .build()
 
@@ -134,11 +143,14 @@ class HttpTransport(
         return if (sensitiveHeaderMarkers.any(normalized::contains)) "[REDACTED]" else value
     }
 
-    private companion object {
-        const val PREVIEW_LIMIT = 4096
-        const val REQUEST_BODY_PREVIEW_LIMIT = 4096
-        const val RESPONSE_VARIABLE_BODY_LIMIT = 1_048_576L
-        val sensitiveHeaderMarkers = listOf("authorization", "cookie", "token", "secret", "password", "api-key", "api_key", "apikey", "credential")
-        val methodsRequiringBody = setOf("POST", "PUT", "PATCH", "PROPPATCH", "REPORT")
+    companion object {
+        const val DEFAULT_CONNECT_TIMEOUT_SECONDS = 10L
+        const val DEFAULT_READ_TIMEOUT_SECONDS = 30L
+        const val DEFAULT_CALL_TIMEOUT_SECONDS = 60L
+        private const val PREVIEW_LIMIT = 4096
+        private const val REQUEST_BODY_PREVIEW_LIMIT = 4096
+        private const val RESPONSE_VARIABLE_BODY_LIMIT = 1_048_576L
+        private val sensitiveHeaderMarkers = listOf("authorization", "cookie", "token", "secret", "password", "api-key", "api_key", "apikey", "credential")
+        private val methodsRequiringBody = setOf("POST", "PUT", "PATCH", "PROPPATCH", "REPORT")
     }
 }

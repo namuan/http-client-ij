@@ -1,6 +1,7 @@
 package dev.httpclientij.cli
 
 import dev.httpclientij.engine.HttpRequestRunner
+import dev.httpclientij.engine.HttpTransport
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -41,7 +42,13 @@ object HttpClientCli {
         val projectRoot = arguments.projectRoot?.toAbsolutePath()?.normalize()
             ?: workingDirectory.takeIf(file::startsWith)
             ?: file.parent
-        val runner = HttpRequestRunner()
+        val runner = HttpRequestRunner(
+            transport = HttpTransport(
+                connectTimeoutSeconds = arguments.connectTimeoutSeconds,
+                readTimeoutSeconds = arguments.readTimeoutSeconds,
+                callTimeoutSeconds = arguments.callTimeoutSeconds
+            )
+        )
         return try {
             val result = runner.executeAllDetailed(
                 source,
@@ -66,6 +73,10 @@ object HttpClientCli {
         var file: Path? = null
         var environment: String? = null
         var projectRoot: Path? = null
+        var connectTimeoutSeconds = HttpTransport.DEFAULT_CONNECT_TIMEOUT_SECONDS
+        var readTimeoutSeconds = HttpTransport.DEFAULT_READ_TIMEOUT_SECONDS
+        var callTimeoutSeconds = HttpTransport.DEFAULT_CALL_TIMEOUT_SECONDS
+        val seenTimeoutOptions = mutableSetOf<String>()
         var index = 0
         while (index < arguments.size) {
             when (val argument = arguments[index]) {
@@ -75,6 +86,19 @@ object HttpClientCli {
                     if (value.startsWith('-')) return CliArgumentsResult.Failure("Missing value for --env.")
                     if (environment != null) return CliArgumentsResult.Failure("--env may only be specified once.")
                     environment = value
+                    index += 2
+                }
+                "--connect-timeout-seconds", "--read-timeout-seconds", "--call-timeout-seconds" -> {
+                    if (!seenTimeoutOptions.add(argument)) {
+                        return CliArgumentsResult.Failure("$argument may only be specified once.")
+                    }
+                    val seconds = parseTimeout(arguments, index)
+                        ?: return CliArgumentsResult.Failure("$argument must be an integer from 1 to 3600.")
+                    when (argument) {
+                        "--connect-timeout-seconds" -> connectTimeoutSeconds = seconds
+                        "--read-timeout-seconds" -> readTimeoutSeconds = seconds
+                        else -> callTimeoutSeconds = seconds
+                    }
                     index += 2
                 }
                 "--project-root" -> {
@@ -96,11 +120,25 @@ object HttpClientCli {
                 }
             }
         }
-        return file?.let { CliArgumentsResult.Success(CliArguments(it, environment, projectRoot)) }
+        return file?.let {
+            CliArgumentsResult.Success(
+                CliArguments(it, environment, projectRoot, connectTimeoutSeconds, readTimeoutSeconds, callTimeoutSeconds)
+            )
+        }
             ?: CliArgumentsResult.Failure("An HTTP file path is required.")
     }
 
-    private data class CliArguments(val file: Path, val environment: String?, val projectRoot: Path?)
+    private fun parseTimeout(arguments: List<String>, index: Int): Long? =
+        arguments.getOrNull(index + 1)?.takeIf { !it.startsWith('-') }?.toLongOrNull()?.takeIf { it in 1..3600 }
+
+    private data class CliArguments(
+        val file: Path,
+        val environment: String?,
+        val projectRoot: Path?,
+        val connectTimeoutSeconds: Long,
+        val readTimeoutSeconds: Long,
+        val callTimeoutSeconds: Long
+    )
 
     private sealed interface CliArgumentsResult {
         data object Help : CliArgumentsResult
@@ -108,5 +146,5 @@ object HttpClientCli {
         data class Success(val arguments: CliArguments) : CliArgumentsResult
     }
 
-    private const val USAGE = "Usage: cli <file.http> [--env <name>] [--project-root <directory>]"
+    private const val USAGE = "Usage: cli <file.http> [--env <name>] [--project-root <directory>] [--connect-timeout-seconds <1..3600>] [--read-timeout-seconds <1..3600>] [--call-timeout-seconds <1..3600>]"
 }

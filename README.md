@@ -77,13 +77,19 @@ Create an `.http` file and, if needed, `http-client.env.json` as shown in [Try i
 cli/build/install/cli/bin/cli jsonplaceholder.http --env live --project-root .
 ```
 
-`--env` selects values from `http-client.env.json` and `http-client.private.env.json`; omit it to use only file and dynamic variables. `--project-root` is optional; it defaults to the current directory if the request file is inside it, otherwise to the request file's directory. For development without building the distribution, use:
+`--env` selects values from `http-client.env.json` and `http-client.private.env.json`; omit it to use only file and dynamic variables. `--project-root` is optional; it defaults to the current directory if the request file is inside it, otherwise to the request file's directory. Timeout options can override the connect, read, and total-call limits independently:
+
+```bash
+cli/build/install/cli/bin/cli jsonplaceholder.http --env live --connect-timeout-seconds 5 --read-timeout-seconds 20 --call-timeout-seconds 45
+```
+
+Each timeout must be an integer from 1 to 3600 seconds. Defaults are 10 seconds to connect, 30 seconds to read, and 60 seconds total per request. For development without building the distribution, use:
 
 ```bash
 ./gradlew :cli:run --args='jsonplaceholder.http --env live --project-root .'
 ```
 
-On Windows, use `cli\build\install\cli\bin\cli.bat` instead of the Unix script. Output is readable text. Exit code `0` means requests completed without preparation, transport, assertion, or response-handler failures; `1` means one of those failures occurred; `2` means invalid CLI arguments or an unreadable/missing file. HTTP error statuses alone do not fail a run unless an assertion checks them. The CLI uses the shared runner's 10-second connect, 30-second read, and 60-second total request timeouts. Sensitive-looking headers are redacted in output; credentials interpolated into URLs or bodies may still appear, so treat output as sensitive. Graceful signal cancellation and JSON output are not supported yet.
+On Windows, use `cli\build\install\cli\bin\cli.bat` instead of the Unix script. Output is readable text. Exit code `0` means requests completed without preparation, transport, assertion, or response-handler failures; `1` means one of those failures occurred; `2` means invalid CLI arguments or an unreadable/missing file. HTTP error statuses alone do not fail a run unless an assertion checks them. Sensitive-looking headers are redacted in output; credentials interpolated into URLs or bodies may still appear, so treat output as sensitive. Graceful signal cancellation and JSON output are not supported yet.
 
 ## Try it with JSONPlaceholder
 

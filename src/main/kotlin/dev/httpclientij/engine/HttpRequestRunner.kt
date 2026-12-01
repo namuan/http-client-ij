@@ -424,10 +424,10 @@ class HttpRequestRunner(
                 }
             } catch (failure: Exception) {
                 runStatus?.failed = true
-                failureMessage = if (call.isCanceled() || failure is InterruptedIOException) {
-                    "Request cancelled."
-                } else {
-                    "Request failed: ${failure.javaClass.simpleName}"
+                failureMessage = when {
+                    session.cancelled.get() -> "Request cancelled."
+                    failure is InterruptedIOException -> "Request timed out (${failure.javaClass.simpleName})."
+                    else -> "Request failed: ${failure.javaClass.simpleName}"
                 }
                 recordHistory(requestSnapshot, null, failureMessage)
                 null
