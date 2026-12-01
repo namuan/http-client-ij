@@ -2,6 +2,9 @@ package dev.httpclientij.engine
 
 import dev.httpclientij.core.HttpHeader
 import dev.httpclientij.core.HttpRequest
+import okhttp3.Cookie
+import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.graalvm.polyglot.Context
 import org.graalvm.polyglot.EnvironmentAccess
 import org.graalvm.polyglot.HostAccess
@@ -56,11 +59,18 @@ class HttpResponseScriptRuntime {
                 "global" to globalFacade(globalState)
             )
         )
+        val responseCookies = responseCookies(exchange)
         val response = ProxyObject.fromMap(
             mapOf(
                 "status" to exchange.responseStatus,
                 "body" to toGuestValue(exchange.responseBody),
                 "headers" to headersFacade(exchange.responseHeaders),
+                "cookies" to ProxyExecutable { ProxyArray.fromList(responseCookies.map(::cookieFacade)) },
+                "cookiesByName" to ProxyExecutable { arguments ->
+                    val name = arguments.firstOrNull()?.takeIf(Value::isString)?.asString()
+                        ?: throw IllegalArgumentException("response.cookiesByName requires a cookie name")
+                    ProxyArray.fromList(responseCookies.filter { it.name == name }.map(::cookieFacade))
+                },
                 "contentType" to ProxyObject.fromMap(
                     mapOf(
                         "mimeType" to exchange.contentType.mimeType,
@@ -176,6 +186,29 @@ class HttpResponseScriptRuntime {
         value.isNull -> "null"
         else -> throw IllegalArgumentException("$operation supports strings, numbers, booleans, and null; serialize objects with JSON.stringify")
     }
+
+    private fun responseCookies(exchange: HttpResponseScriptExchange): List<Cookie> {
+        val url = exchange.request?.url?.toHttpUrlOrNull() ?: return emptyList()
+        val headers = Headers.Builder().apply {
+            exchange.responseHeaders.filter { it.name.equals("Set-Cookie", true) }
+                .forEach { add(it.name, it.value) }
+        }.build()
+        return Cookie.parseAll(url, headers)
+    }
+
+    private fun cookieFacade(cookie: Cookie) = ProxyObject.fromMap(
+        mapOf(
+            "name" to cookie.name,
+            "value" to cookie.value,
+            "expiresAt" to cookie.expiresAt,
+            "domain" to cookie.domain,
+            "path" to cookie.path,
+            "secure" to cookie.secure,
+            "httpOnly" to cookie.httpOnly,
+            "persistent" to cookie.persistent,
+            "hostOnly" to cookie.hostOnly
+        )
+    )
 
     private fun headersFacade(headers: List<HttpHeader>) = ProxyObject.fromMap(
         mapOf(

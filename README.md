@@ -191,9 +191,9 @@ A response-handler block starts with `> {%` and ends with `%}`. It is kept out o
 
 Handler code gets lightweight JavaScript highlighting for keywords, strings, comments, numbers, and constants, plus basic member completion for the supported `client`, `client.global`, `response`, `request`, and `console` APIs. This editor assistance does not require a JavaScript plugin.
 
-Handlers can access `response.status`, `response.body`, `response.headers.valueOf(name)`, `response.headers.valuesOf(name)`, and `response.contentType.mimeType` / `charset`. JSON response bodies with a JSON Content-Type are exposed as JavaScript objects, arrays, and primitives; other bodies are exposed as text. The body capture limit is 1 MiB; if capture fails or exceeds the limit, the handler is skipped and the reason is shown. The read-only `request` object exposes the sent request's `method`, `url`, `headers.valueOf(name)`, `headers.valuesOf(name)`, and text `body`. Request and response headers or bodies may contain secrets or personal data; avoid logging sensitive values. `client.log` and `console.log` write logs. `client.assert` reports an error when called outside a test, `client.test(name, callback)` reports a named pass or failure after the script finishes, and `client.exit()` stops the current handler while still running tests registered before the exit.
+Handlers can access `response.status`, `response.body`, `response.headers.valueOf(name)`, `response.headers.valuesOf(name)`, `response.contentType.mimeType` / `charset`, and the cookie arrays returned by `response.cookies()` and `response.cookiesByName(name)`. Cookie objects expose `name`, `value`, `domain`, `path`, `expiresAt`, `secure`, `httpOnly`, `persistent`, and `hostOnly`. JSON response bodies with a JSON Content-Type are exposed as JavaScript objects, arrays, and primitives; other bodies are exposed as text. The body capture limit is 1 MiB; if capture fails or exceeds the limit, the handler is skipped and the reason is shown. The read-only `request` object exposes the sent request's `method`, `url`, `headers.valueOf(name)`, `headers.valuesOf(name)`, and text `body`. Request and response headers or bodies may contain secrets or personal data; avoid logging sensitive values. `client.log` and `console.log` write logs. `client.assert` reports an error when called outside a test, `client.test(name, callback)` reports a named pass or failure after the script finishes, and `client.exit()` stops the current handler while still running tests registered before the exit.
 
-The JavaScript context cannot access Java classes, files, processes, native code, or environment variables. Each handler is limited to 1,000,000 statements, 100 named tests, and 100 log messages of up to 4096 characters each. Response cookies and script-created variables are not supported yet.
+The JavaScript context cannot access Java classes, files, processes, native code, or environment variables. Each handler is limited to 1,000,000 statements, 100 named tests, and 100 log messages of up to 4096 characters each. Script-created variables beyond the documented global store are not persisted.
 
 #### Share values and headers between requests
 
@@ -241,6 +241,23 @@ client.test("global header was sent", () => {
   client.assert(response.body.id === 1);
 });
 %}
+```
+
+Inspect response cookies and reuse one in a later request:
+
+```http
+### setSessionCookie
+GET https://httpbin.org/cookies/set?session=sample-session
+
+> {%
+const session = response.cookiesByName("session")[0];
+client.test("session cookie was set", () => client.assert(session?.value === "sample-session"));
+if (session) client.global.set("sessionCookie", session.value);
+%}
+
+### readSessionCookie
+GET https://httpbin.org/cookies
+Cookie: session={{sessionCookie}}
 ```
 
 Run a simple response check:

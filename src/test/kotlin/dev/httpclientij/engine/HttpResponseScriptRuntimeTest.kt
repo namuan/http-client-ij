@@ -83,6 +83,57 @@ class HttpResponseScriptRuntimeTest {
     }
 
     @Test
+    fun exposesResponseCookiesAndFiltersThemByName() {
+        val request = HttpRequest(
+            name = null,
+            method = "GET",
+            url = "https://example.test/login",
+            httpVersion = null,
+            headers = emptyList(),
+            body = null,
+            bodyStartOffset = null,
+            sourceStart = 0,
+            sourceEnd = 0
+        )
+        val exchange = HttpResponseScriptExchange(
+            responseStatus = 200,
+            responseBody = emptyMap<String, Any>(),
+            responseHeaders = listOf(
+                HttpHeader("Set-Cookie", "session=first; Path=/; HttpOnly; Secure; SameSite=Lax"),
+                HttpHeader("Set-Cookie", "session=second; Path=/; Max-Age=3600"),
+                HttpHeader("Set-Cookie", "theme=light; Domain=example.test; Expires=Wed, 21 Oct 2030 07:28:00 GMT")
+            ),
+            request = request
+        )
+
+        val result = runtime.execute(
+            """
+                const cookies = response.cookies();
+                const sessions = response.cookiesByName("session");
+                client.test("all cookies are exposed", () => client.assert(cookies.length === 3));
+                client.test("name filtering preserves duplicates", () => {
+                    client.assert(sessions.length === 2);
+                    client.assert(sessions[0].name === "session");
+                    client.assert(sessions[0].value === "first");
+                    client.assert(sessions[0].path === "/");
+                    client.assert(sessions[0].httpOnly === true);
+                    client.assert(sessions[0].secure === true);
+                    client.assert(sessions[1].value === "second");
+                });
+                client.test("cookie attributes and missing names", () => {
+                    client.assert(cookies[2].domain === "example.test");
+                    client.assert(cookies[2].value === "light");
+                    client.assert(response.cookiesByName("missing").length === 0);
+                });
+            """.trimIndent(),
+            exchange
+        )
+
+        assertNull(result.error)
+        assertTrue(result.tests.all { it.passed }, result.tests.toString())
+    }
+
+    @Test
     fun clientExitStopsTheHandlerAndStillRunsTestsRegisteredBeforeExit() {
         val result = runtime.execute(
             """

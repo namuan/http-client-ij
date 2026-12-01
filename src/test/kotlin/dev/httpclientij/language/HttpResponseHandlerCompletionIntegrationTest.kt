@@ -28,6 +28,13 @@ class HttpResponseHandlerCompletionIntegrationTest : BasePlatformTestCase() {
         assertTrue(myFixture.lookupElementStrings.orEmpty().contains("set"))
 
         myFixture.configureByText(
+            "cookies.http",
+            "GET https://example.test\n\n> {%\nresponse.cookiesByN<caret>\n%}"
+        )
+        myFixture.completeBasic()
+        assertTrue(myFixture.lookupElementStrings.orEmpty().contains("cookiesByName"))
+
+        myFixture.configureByText(
             "request.http",
             "GET https://example.test\n\n> {%\nrequest.<caret>\n%}"
         )

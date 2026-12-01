@@ -413,6 +413,55 @@ query { viewer { id } }
     }
 
     @Test
+    fun responseCookiesCanBeStoredAndUsedByLaterRequests() {
+        val receivedCookie = AtomicReference<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/login") { exchange ->
+            exchange.responseHeaders.add("Set-Cookie", "session=server-cookie; Path=/; HttpOnly")
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.createContext("/profile") { exchange ->
+            receivedCookie.set(exchange.requestHeaders.getFirst("Cookie"))
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        val history = mutableListOf<HttpHistoryRecord>()
+        val runner = HttpRequestRunner(historyRecorder = history::add)
+        try {
+            val source = """### login
+GET http://127.0.0.1:${server.address.port}/login
+
+> {%
+const session = response.cookiesByName("session")[0];
+client.assert(session.value === "server-cookie");
+client.global.set("sessionCookie", session.value);
+%}
+
+### profile
+GET http://127.0.0.1:${server.address.port}/profile
+Cookie: session={{sessionCookie}}
+
+> {%
+client.test("cookie was sent", () => client.assert(request.headers.valueOf("Cookie") === "session=server-cookie"));
+%}
+"""
+
+            val result = runner.executeAll(source) {}
+
+            assertEquals("session=server-cookie", receivedCookie.get())
+            assertContains(result, "PASS: cookie was sent")
+            assertFalse(result.contains("SCRIPT ERROR"))
+            assertFalse(result.contains("server-cookie"))
+            assertFalse(history.toString().contains("server-cookie"))
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun reportsAssertionResultsAndContinuesRunAllAfterFailures() {
         val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

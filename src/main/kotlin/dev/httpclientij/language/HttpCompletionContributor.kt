@@ -233,7 +233,7 @@ class HttpCompletionContributor : CompletionContributor() {
             "client" to listOf("log", "assert", "test", "exit", "global"),
             "client.global" to listOf("get", "set", "isEmpty", "clear", "clearAll", "headers"),
             "client.global.headers" to listOf("set", "clear"),
-            "response" to listOf("status", "body", "headers", "contentType"),
+            "response" to listOf("status", "body", "headers", "contentType", "cookies", "cookiesByName"),
             "response.headers" to listOf("valueOf", "valuesOf"),
             "response.contentType" to listOf("mimeType", "charset"),
             "request" to listOf("method", "url", "headers", "body"),
