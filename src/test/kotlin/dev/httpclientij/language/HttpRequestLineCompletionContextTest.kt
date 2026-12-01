@@ -30,6 +30,20 @@ class HttpRequestLineCompletionContextTest {
     }
 
     @Test
+    fun detectsQueryParameterNameCompletionWithoutReplacingTheEndpoint() {
+        val source = "GET https://api.example.test/users?sea"
+        val context = assertIs<HttpRequestLineCompletionContext.Url>(
+            HttpRequestLineCompletionContextDetector.detect(source, source.length)
+        )
+
+        assertEquals("GET", context.method)
+        assertEquals("sea", context.prefix)
+        assertEquals(source.indexOf("?sea") + 1, context.replacementStart)
+        assertEquals("https://api.example.test/users?sea", context.fullPrefix)
+        assertEquals(true, context.queryParameterName)
+    }
+
+    @Test
     fun detectsAnEmptyUrlAfterTheMethod() {
         val source = "POST "
         val context = assertIs<HttpRequestLineCompletionContext.Url>(

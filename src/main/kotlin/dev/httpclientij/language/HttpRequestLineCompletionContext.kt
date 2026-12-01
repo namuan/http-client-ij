@@ -12,7 +12,9 @@ internal sealed interface HttpRequestLineCompletionContext {
     data class Url(
         val method: String,
         override val prefix: String,
-        override val replacementStart: Int
+        override val replacementStart: Int,
+        val fullPrefix: String,
+        val queryParameterName: Boolean
     ) : HttpRequestLineCompletionContext
 }
 
@@ -54,7 +56,20 @@ internal object HttpRequestLineCompletionContextDetector {
         if (offset < urlStart || offset > urlEnd) return null
         val urlPrefix = source.substring(urlStart, offset).removeSuffix("\r")
         if (urlPrefix.contains("{{") || urlPrefix.startsWith('#') || urlPrefix.startsWith("//")) return null
-        return HttpRequestLineCompletionContext.Url(method, urlPrefix, urlStart)
+        val querySeparator = maxOf(urlPrefix.lastIndexOf('?'), urlPrefix.lastIndexOf('&'))
+        if (querySeparator >= 0) {
+            val queryPrefix = urlPrefix.substring(querySeparator + 1)
+            if (!queryPrefix.contains('=')) {
+                return HttpRequestLineCompletionContext.Url(
+                    method,
+                    queryPrefix,
+                    urlStart + querySeparator + 1,
+                    urlPrefix,
+                    true
+                )
+            }
+        }
+        return HttpRequestLineCompletionContext.Url(method, urlPrefix, urlStart, urlPrefix, false)
     }
 
     private fun String.indexOfFirstFrom(startIndex: Int, predicate: (Char) -> Boolean): Int {

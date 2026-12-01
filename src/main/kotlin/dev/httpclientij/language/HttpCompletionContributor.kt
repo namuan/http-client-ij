@@ -27,6 +27,11 @@ class HttpCompletionContributor : CompletionContributor() {
         }
         val replacementStart = HttpVariableCompletionContextDetector.detect(source, offset)?.replacementStart
             ?: HttpGraphQlCompletionContextDetector.detect(source, offset)?.replacementStart
+            ?: OpenApiBodyCompletionContextDetector.detect(
+                source,
+                offset,
+                context.file.project.getService(OpenApiSpecService::class.java).operations()
+            )?.replacementStart
             ?: HttpRequestLineCompletionContextDetector.detect(source, offset)?.replacementStart
             ?: when (val completion = HttpHeaderCompletionContextDetector.detect(source, offset)) {
                 is HttpHeaderCompletionContext.HeaderName -> completion.replacementStart
@@ -64,20 +69,45 @@ class HttpCompletionContributor : CompletionContributor() {
                         addGraphQlOperations(graphQlContext, result)
                         return
                     }
+                    OpenApiBodyCompletionContextDetector.detect(
+                        source,
+                        parameters.offset,
+                        file.project.getService(OpenApiSpecService::class.java).operations()
+                    )?.let {
+                        addOpenApiBodyExamples(it, result)
+                        return
+                    }
                     when (val requestLineContext = HttpRequestLineCompletionContextDetector.detect(source, parameters.offset)) {
                         is HttpRequestLineCompletionContext.Method -> addOpenApiMethods(
                             requestLineContext,
                             file.project.getService(OpenApiSpecService::class.java).operations(),
                             result
                         )
-                        is HttpRequestLineCompletionContext.Url -> addOpenApiUrls(
-                            requestLineContext,
-                            file.project.getService(OpenApiSpecService::class.java).operations(),
-                            result
-                        )
+                        is HttpRequestLineCompletionContext.Url -> {
+                            val operations = file.project.getService(OpenApiSpecService::class.java).operations()
+                            if (requestLineContext.queryParameterName) {
+                                addOpenApiQueryParameters(requestLineContext, operations, result)
+                            } else {
+                                addOpenApiUrls(requestLineContext, operations, result)
+                            }
+                        }
                         null -> when (val completion = HttpHeaderCompletionContextDetector.detect(source, parameters.offset)) {
-                            is HttpHeaderCompletionContext.HeaderName -> addHeaderNames(completion, result)
-                            is HttpHeaderCompletionContext.HeaderValue -> addHeaderValues(completion, result)
+                            is HttpHeaderCompletionContext.HeaderName -> {
+                                val operations = OpenApiOperationMatcher.current(
+                                    source,
+                                    parameters.offset,
+                                    file.project.getService(OpenApiSpecService::class.java).operations()
+                                )
+                                addHeaderNames(completion, operations, result)
+                            }
+                            is HttpHeaderCompletionContext.HeaderValue -> {
+                                val operations = OpenApiOperationMatcher.current(
+                                    source,
+                                    parameters.offset,
+                                    file.project.getService(OpenApiSpecService::class.java).operations()
+                                )
+                                addHeaderValues(completion, operations, result)
+                            }
                             null -> Unit
                         }
                     }
@@ -121,6 +151,39 @@ class HttpCompletionContributor : CompletionContributor() {
                     .withTypeText(if (method.equals("GRAPHQL", ignoreCase = true)) "GraphQL request" else "OpenAPI method")
             )
         }
+    }
+
+    private fun addOpenApiBodyExamples(
+        context: OpenApiBodyCompletionContext,
+        result: CompletionResultSet
+    ) {
+        context.operations.forEach { operation ->
+            val example = operation.requestBodyExample ?: return@forEach
+            result.addElement(
+                LookupElementBuilder.create(example)
+                    .withPresentableText("${operation.method} ${operation.path} request example")
+                    .withTypeText("OpenAPI request body")
+            )
+        }
+    }
+
+    private fun addOpenApiQueryParameters(
+        context: HttpRequestLineCompletionContext.Url,
+        operations: List<OpenApiOperation>,
+        result: CompletionResultSet
+    ) {
+        val pathPrefix = context.fullPrefix.substringBefore('?')
+        val matchedOperations = OpenApiOperationMatcher.find(context.method, pathPrefix, operations)
+        val filtered = result.withPrefixMatcher(context.prefix)
+        matchedOperations.flatMap { operation -> operation.parameters }
+            .filter { it.location == "query" }
+            .distinctBy { it.name }
+            .forEach { parameter ->
+                filtered.addElement(
+                    LookupElementBuilder.create("${parameter.name}=")
+                        .withTypeText(if (parameter.required) "Required query parameter" else "OpenAPI query parameter")
+                )
+            }
     }
 
     private fun addOpenApiUrls(
@@ -207,23 +270,45 @@ class HttpCompletionContributor : CompletionContributor() {
         )
     }
 
-    private fun addHeaderNames(context: HttpHeaderCompletionContext.HeaderName, result: CompletionResultSet) {
+    private fun addHeaderNames(
+        context: HttpHeaderCompletionContext.HeaderName,
+        operations: List<OpenApiOperation>,
+        result: CompletionResultSet
+    ) {
         val filtered = result.withPrefixMatcher(context.prefix)
-        headerNames.forEach { name ->
+        val operationHeaders = operations.flatMap { operation ->
+            operation.parameters.filter { it.location == "header" }.map { it.name } +
+                listOfNotNull(operation.requestBodyContentType?.let { "Content-Type" })
+        }
+        (headerNames + operationHeaders).distinctBy { it.lowercase(Locale.ROOT) }.forEach { name ->
             val insertion = if (context.appendDelimiter) "$name: " else name
             filtered.addElement(
                 LookupElementBuilder.create(insertion)
                     .withPresentableText(name)
-                    .withTypeText("HTTP header")
+                    .withTypeText(if (name in operationHeaders) "OpenAPI operation header" else "HTTP header")
             )
         }
     }
 
-    private fun addHeaderValues(context: HttpHeaderCompletionContext.HeaderValue, result: CompletionResultSet) {
-        val values = headerValues[context.name.lowercase(Locale.ROOT)].orEmpty()
+    private fun addHeaderValues(
+        context: HttpHeaderCompletionContext.HeaderValue,
+        operations: List<OpenApiOperation>,
+        result: CompletionResultSet
+    ) {
+        val operationValues = operations.flatMap { operation ->
+            operation.parameters.filter {
+                it.location == "header" && it.name.equals(context.name, true)
+            }.flatMap { it.enumValues }
+        } + operations.mapNotNull { operation ->
+            operation.requestBodyContentType?.takeIf { context.name.equals("Content-Type", true) }
+        }
+        val values = headerValues[context.name.lowercase(Locale.ROOT)].orEmpty() + operationValues
         val filtered = result.withPrefixMatcher(context.prefix)
-        values.forEach { value ->
-            filtered.addElement(LookupElementBuilder.create(value).withTypeText(context.name))
+        values.distinct().forEach { value ->
+            filtered.addElement(
+                LookupElementBuilder.create(value)
+                    .withTypeText(if (value in operationValues) "OpenAPI operation value" else context.name)
+            )
         }
     }
 

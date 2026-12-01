@@ -57,6 +57,76 @@ class OpenApiSpecLoaderTest {
     }
 
     @Test
+    fun extractsOperationParametersAndReferencedRequestBodySchemas() {
+        val projectRoot = Files.createTempDirectory("http-openapi-schema")
+        Files.writeString(
+            projectRoot.resolve(OpenApiSpecLoader.CONFIG_FILE_NAME),
+            """{"specs":["api.yaml"]}"""
+        )
+        Files.writeString(
+            projectRoot.resolve("api.yaml"),
+            """
+                openapi: 3.0.3
+                servers:
+                  - url: https://api.example.test/v1
+                paths:
+                  /users/{userId}:
+                    parameters:
+                      - ${'$'}ref: '#/components/parameters/UserId'
+                    post:
+                      parameters:
+                        - name: expand
+                          in: query
+                          schema:
+                            type: string
+                            enum: [roles, teams]
+                        - name: X-Tenant
+                          in: header
+                          required: true
+                          schema:
+                            type: string
+                      requestBody:
+                        ${'$'}ref: '#/components/requestBodies/CreateUser'
+                components:
+                  parameters:
+                    UserId:
+                      name: userId
+                      in: path
+                      required: true
+                      schema:
+                        type: integer
+                  requestBodies:
+                    CreateUser:
+                      content:
+                        application/json:
+                          schema:
+                            ${'$'}ref: '#/components/schemas/UserInput'
+                  schemas:
+                    UserInput:
+                      type: object
+                      required: [name]
+                      properties:
+                        name:
+                          type: string
+                        role:
+                          type: string
+                          enum: [admin, viewer]
+            """.trimIndent()
+        )
+
+        val operation = OpenApiSpecLoader.load(projectRoot).single()
+
+        assertEquals(
+            listOf("path:userId", "query:expand", "header:X-Tenant"),
+            operation.parameters.map { "${it.location}:${it.name}" }
+        )
+        assertEquals(listOf("roles", "teams"), operation.parameters.single { it.name == "expand" }.enumValues)
+        assertEquals("application/json", operation.requestBodyContentType)
+        assertEquals(listOf("name", "role"), operation.requestBodyProperties)
+        assertEquals("{\"name\":\"string\",\"role\":\"admin\"}", operation.requestBodyExample)
+    }
+
+    @Test
     fun ignoresInvalidAndUnavailableSpecsWithoutBreakingValidOnes() {
         val projectRoot = Files.createTempDirectory("http-openapi-invalid")
         Files.writeString(

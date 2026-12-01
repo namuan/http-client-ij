@@ -16,7 +16,7 @@ class HttpOpenApiCompletionIntegrationTest : BasePlatformTestCase() {
         )
         Files.writeString(
             projectRoot.resolve("api.json"),
-            """{"openapi":"3.0.3","servers":[{"url":"https://api.example.test/v1"}],"paths":{"/users":{"get":{},"post":{}},"/users/{userId}":{"get":{}}}}"""
+            """{"openapi":"3.0.3","servers":[{"url":"https://api.example.test/v1"}],"paths":{"/users":{"get":{"parameters":[{"name":"search","in":"query","schema":{"type":"string"}}]},"post":{"requestBody":{"content":{"application/vnd.user+json":{"schema":{"type":"object","properties":{"name":{"type":"string"}}}}}}}},"/users/{userId}":{"get":{"parameters":[{"name":"X-Tenant","in":"header","required":true,"schema":{"type":"string","enum":["internal","external"]}}]}}}}"""
         )
         assertEquals(3, OpenApiSpecLoader.load(projectRoot).size)
         assertEquals(3, project.getService(OpenApiSpecService::class.java).operations().size)
@@ -41,6 +41,31 @@ class HttpOpenApiCompletionIntegrationTest : BasePlatformTestCase() {
         val endpointCompletions = myFixture.lookupElementStrings.orEmpty()
         assertTrue(endpointCompletions.contains("https://api.example.test/v1/users"))
         assertTrue(endpointCompletions.contains("https://api.example.test/v1/users/{userId}"))
+
+        myFixture.configureByText("query-parameters.http", "GET https://api.example.test/v1/users?<caret>")
+        myFixture.completeBasic()
+        assertTrue(myFixture.lookupElementStrings.orEmpty().contains("search="))
+
+        myFixture.configureByText(
+            "operation-header.http",
+            "GET https://api.example.test/v1/users/123\nX-T<caret>"
+        )
+        myFixture.completeBasic()
+        assertTrue(myFixture.lookupElementStrings.orEmpty().contains("X-Tenant: "))
+
+        myFixture.configureByText(
+            "operation-header-value.http",
+            "GET https://api.example.test/v1/users/123\nX-Tenant: int<caret>"
+        )
+        myFixture.completeBasic()
+        assertTrue(myFixture.lookupElementStrings.orEmpty().contains("internal"))
+
+        myFixture.configureByText(
+            "request-body-example.http",
+            "POST https://api.example.test/v1/users\nContent-Type: application/vnd.user+json\n\n<caret>"
+        )
+        myFixture.completeBasic()
+        assertTrue(myFixture.lookupElementStrings.orEmpty().contains("{\"name\":\"string\"}"))
 
         myFixture.configureByText("dynamic.http", "GET https://example.test/{{\$<caret>}}\n")
         myFixture.completeBasic()
