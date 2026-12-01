@@ -24,6 +24,10 @@
         <action id="dev.httpclientij.RunAllHttpRequests" class="dev.httpclientij.action.RunAllHttpRequestsAction" text="Run All HTTP Requests in File" description="Validate and run all HTTP requests in the active editor">
             <add-to-group group-id="ToolsMenu" anchor="last" />
         </action>
+        <action id="dev.httpclientij.GenerateOpenApiHttpRequest" class="dev.httpclientij.action.GenerateOpenApiHttpRequestAction" text="Generate HTTP Request From OpenAPI" description="Insert a starter HTTP request from a configured OpenAPI operation">
+            <add-to-group group-id="ToolsMenu" anchor="last" />
+            <add-to-group group-id="EditorPopupMenu" anchor="last" />
+        </action>
         <action id="dev.httpclientij.FormatHttpRequestBody" class="dev.httpclientij.action.FormatHttpRequestBodyAction" text="Format HTTP Request Body" description="Format a request body according to its Content-Type">
             <add-to-group group-id="ToolsMenu" anchor="last" />
             <add-to-group group-id="EditorPopupMenu" anchor="last" />

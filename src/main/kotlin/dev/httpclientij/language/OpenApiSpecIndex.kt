@@ -29,7 +29,8 @@ internal data class OpenApiParameter(
     val name: String,
     val location: String,
     val required: Boolean,
-    val enumValues: List<String>
+    val enumValues: List<String>,
+    val sampleValue: String
 )
 
 internal object OpenApiSpecLoader {
@@ -39,7 +40,7 @@ internal object OpenApiSpecLoader {
 
     fun load(projectRoot: Path): List<OpenApiOperation> = configuredPaths(projectRoot)
         .flatMap(::loadSpec)
-        .distinctBy { Triple(it.method, it.path, it.servers) }
+        .distinct()
 
     fun fingerprint(projectRoot: Path): String = (listOf(projectRoot.resolve(CONFIG_FILE_NAME)) + configuredPaths(projectRoot))
         .distinct()
@@ -113,11 +114,21 @@ internal object OpenApiSpecLoader {
             if (location !in setOf("path", "query", "header")) return@mapNotNull null
             val schema = resolveReference(parameter["schema"], document) as? Map<*, *> ?: emptyMap<Any, Any>()
             val enumValues = (schema["enum"] as? List<*>).orEmpty().mapNotNull(::primitiveString)
+            val sampleValue = listOfNotNull(
+                primitiveString(schema["example"]),
+                primitiveString(schema["default"]),
+                enumValues.firstOrNull()
+            ).firstOrNull() ?: when (schema["type"] as? String) {
+                "integer", "number" -> "1"
+                "boolean" -> "true"
+                else -> "value"
+            }
             OpenApiParameter(
                 name = name,
                 location = location,
                 required = parameter["required"] == true || location == "path",
-                enumValues = enumValues
+                enumValues = enumValues,
+                sampleValue = sampleValue
             )
         }
 

@@ -28,6 +28,28 @@ class OpenApiSpecLoaderTest {
     }
 
     @Test
+    fun keepsSchemaDistinctOperationsAcrossConfiguredSpecs() {
+        val projectRoot = Files.createTempDirectory("http-openapi-multiple-specs")
+        Files.writeString(
+            projectRoot.resolve(OpenApiSpecLoader.CONFIG_FILE_NAME),
+            """{"specs":["first.json","second.json"]}"""
+        )
+        Files.writeString(
+            projectRoot.resolve("first.json"),
+            """{"openapi":"3.0.3","servers":[{"url":"https://api.example.test"}],"paths":{"/items":{"get":{"parameters":[{"name":"q","in":"query","schema":{"type":"string"}}]}}}}"""
+        )
+        Files.writeString(
+            projectRoot.resolve("second.json"),
+            """{"openapi":"3.0.3","servers":[{"url":"https://api.example.test"}],"paths":{"/items":{"get":{"parameters":[{"name":"filter","in":"query","schema":{"type":"string"}}]}}}}"""
+        )
+
+        val operations = OpenApiSpecLoader.load(projectRoot)
+
+        assertEquals(2, operations.size)
+        assertEquals(setOf("q", "filter"), operations.flatMap { it.parameters }.map { it.name }.toSet())
+    }
+
+    @Test
     fun loadsYamlTemplatedPathsAndResolvesServerDefaults() {
         val projectRoot = Files.createTempDirectory("http-openapi-yaml")
         Files.writeString(
