@@ -27,6 +27,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+data class HttpExecutionResult(val output: String, val successful: Boolean)
+
 class HttpRequestRunner(
     private val transport: HttpTransport = HttpTransport(),
     private val environmentLoader: HttpEnvironmentLoader = HttpEnvironmentLoader(),
@@ -36,7 +38,7 @@ class HttpRequestRunner(
     private val activeSession = AtomicReference<Session?>()
 
     fun execute(requests: List<HttpRequest>, progressHandler: (String) -> Unit): String =
-        withSession { session ->
+        withSession("Another request is running. Cancel it before starting a new request.") { session ->
             when (val plan = planRequests(requests, emptyMap(), emptyMap())) {
                 is RequestPlanResult.Failure -> plan.message
                 is RequestPlanResult.Success -> executeRequests(session, requests, emptyMap(), emptyMap(), plan.plan, progressHandler, true)
@@ -53,7 +55,7 @@ class HttpRequestRunner(
         projectRoot: String?,
         environmentName: String?,
         progressHandler: (String) -> Unit
-    ): String = withSession { session ->
+    ): String = withSession("Another request is running. Cancel it before starting a new request.") { session ->
         when (val parsed = HttpRequestParser.parseAt(source, offset)) {
             is RequestParseResult.Failure -> "Cannot run request\n${parsed.message}"
             is RequestParseResult.Success -> {
@@ -105,26 +107,55 @@ class HttpRequestRunner(
         projectRoot: String?,
         environmentName: String?,
         progressHandler: (String) -> Unit
-    ): String = withSession { session ->
+    ): String = executeAllDetailed(source, requestFilePath, projectRoot, environmentName, progressHandler).output
+
+    fun executeAllDetailed(
+        source: String,
+        requestFilePath: String?,
+        projectRoot: String?,
+        environmentName: String?,
+        progressHandler: (String) -> Unit
+    ): HttpExecutionResult = withSession(
+        HttpExecutionResult("Another request is running. Cancel it before starting a new request.", false)
+    ) { session ->
         val results = HttpRequestParser.parseAll(source)
         val failure = results.filterIsInstance<RequestParseResult.Failure>().firstOrNull()
         if (failure != null) {
-            return@withSession "Cannot run file; no requests were sent.\n${failure.message}\nSource offset: ${failure.offset}"
+            return@withSession HttpExecutionResult(
+                "Cannot run file; no requests were sent.\n${failure.message}\nSource offset: ${failure.offset}",
+                false
+            )
         }
         val fileVariables = HttpVariableResolver.parseFileVariables(source)
         if (fileVariables is FileVariableParseResult.Failure) {
-            return@withSession "Cannot run file; no requests were sent.\n${fileVariables.message}\nSource offset: ${fileVariables.offset}"
+            return@withSession HttpExecutionResult(
+                "Cannot run file; no requests were sent.\n${fileVariables.message}\nSource offset: ${fileVariables.offset}",
+                false
+            )
         }
         val environment = loadSelectedEnvironment(environmentName, requestFilePath, projectRoot)
         if (environment is EnvironmentVariablesResult.Failure) {
-            return@withSession "Cannot run file; no requests were sent.\n${environment.message}"
+            return@withSession HttpExecutionResult("Cannot run file; no requests were sent.\n${environment.message}", false)
         }
         val environmentValues = (environment as EnvironmentVariablesResult.Success).variables
         val fileValues = (fileVariables as FileVariableParseResult.Success).variables
         val requests = results.filterIsInstance<RequestParseResult.Success>().map { it.request }
         when (val plan = planRequests(requests, environmentValues, fileValues)) {
-            is RequestPlanResult.Failure -> plan.message
-            is RequestPlanResult.Success -> executeRequests(session, requests, environmentValues, fileValues, plan.plan, progressHandler, true)
+            is RequestPlanResult.Failure -> HttpExecutionResult(plan.message, false)
+            is RequestPlanResult.Success -> {
+                val status = RunStatus()
+                val output = executeRequests(
+                    session,
+                    requests,
+                    environmentValues,
+                    fileValues,
+                    plan.plan,
+                    progressHandler,
+                    true,
+                    status
+                )
+                HttpExecutionResult(output, !status.failed)
+            }
         }
     }
 
@@ -220,10 +251,10 @@ class HttpRequestRunner(
         return RequestPlanResult.Success(RequestPlan(referencesByIndex, lastReferenceIndex, bodyReferences))
     }
 
-    private fun withSession(operation: (Session) -> String): String {
+    private fun <T> withSession(busyResult: T, operation: (Session) -> T): T {
         val session = Session()
         if (!activeSession.compareAndSet(null, session)) {
-            return "Another request is running. Cancel it before starting a new request."
+            return busyResult
         }
         return try {
             operation(session)
@@ -239,7 +270,8 @@ class HttpRequestRunner(
         fileVariables: Map<String, String>,
         plan: RequestPlan,
         progressHandler: (String) -> Unit,
-        includeAssertionSummary: Boolean
+        includeAssertionSummary: Boolean,
+        runStatus: RunStatus? = null
     ): String {
         val output = StringBuilder()
         val responseScriptGlobalState = HttpResponseScriptGlobalState()
@@ -261,9 +293,13 @@ class HttpRequestRunner(
             }
             return output.toString()
         }
-        if (requests.isEmpty()) return "No HTTP requests to run."
+        if (requests.isEmpty()) {
+            runStatus?.failed = true
+            return "No HTTP requests to run."
+        }
         for ((index, request) in requests.withIndex()) {
             if (session.cancelled.get()) {
+                runStatus?.failed = true
                 appendCancellation(output)
                 progressHandler(output.toString())
                 return finish()
@@ -281,6 +317,7 @@ class HttpRequestRunner(
                             "Response from '${reference.requestName}' is unavailable; the dependent request was not sent.",
                             progressHandler
                         )
+                        runStatus?.failed = true
                         return finish()
                     }
                 when (val value = HttpResponseVariableResolver.resolve(reference, data)) {
@@ -293,6 +330,7 @@ class HttpRequestRunner(
                             "${value.message} The dependent request was not sent.",
                             progressHandler
                         )
+                        runStatus?.failed = true
                         return finish()
                     }
                     is HttpResponseVariableValueResult.Success -> resolvedResponseValues[reference.expression] = value.value
@@ -316,6 +354,7 @@ class HttpRequestRunner(
                         "${resolved.message} The dependent request was not sent.",
                         progressHandler
                     )
+                    runStatus?.failed = true
                     return finish()
                 }
                 is VariableResolutionResult.Success -> resolved.request
@@ -323,6 +362,7 @@ class HttpRequestRunner(
             val transportRequest = when (val prepared = HttpGraphQlRequestAdapter.prepare(resolvedRequest)) {
                 is HttpGraphQlPreparationResult.Failure -> {
                     appendPreparationFailure(output, index, requests.size, request, prepared.message, progressHandler)
+                    runStatus?.failed = true
                     return finish()
                 }
                 is HttpGraphQlPreparationResult.Prepared -> prepared.request
@@ -336,6 +376,7 @@ class HttpRequestRunner(
             val requestSnapshot = transport.requestSnapshot(displayRequest)
             val requestDetails = transport.formatRequest(requestSnapshot)
             val call = runCatching { transport.newCall(transportRequest) }.getOrElse { failure ->
+                runStatus?.failed = true
                 val message = "Cannot prepare request: ${failure.javaClass.simpleName}"
                 recordHistory(requestSnapshot, null, message)
                 val result = formatExchange(requestDetails, "RESPONSE\n------\n$message")
@@ -382,6 +423,7 @@ class HttpRequestRunner(
                     snapshot
                 }
             } catch (failure: Exception) {
+                runStatus?.failed = true
                 failureMessage = if (call.isCanceled() || failure is InterruptedIOException) {
                     "Request cancelled."
                 } else {
@@ -395,6 +437,7 @@ class HttpRequestRunner(
             capturedResponseData?.let { (name, data) -> responseDataByName[name] = data }
             val responseDetails = response?.let(transport::formatResponse)
                 ?: "RESPONSE\n------\n${failureMessage.orEmpty()}"
+            if (responseAssertionResults.any { !it.passed }) runStatus?.failed = true
             val responseScriptResult = request.responseHandler?.let { script ->
                 if (response == null) {
                     HttpResponseScriptResult(emptyList(), emptyList(), "Response unavailable; handler was not run.")
@@ -408,16 +451,24 @@ class HttpRequestRunner(
                     )
                 }
             }
+            if (responseScriptResult?.error != null || responseScriptResult?.tests?.any { !it.passed } == true) {
+                runStatus?.failed = true
+            }
             val result = formatExchange(requestDetails, responseDetails, responseAssertionResults, responseScriptResult)
             val withinOutputLimit = appendResult(output, index, requests.size, request.name, result)
             progressHandler(output.toString())
-            if (!withinOutputLimit) return finish()
+            if (!withinOutputLimit) {
+                runStatus?.failed = true
+                return finish()
+            }
             if (session.cancelled.get()) {
+                runStatus?.failed = true
                 appendCancellation(output)
                 progressHandler(output.toString())
                 return finish()
             }
             if (responseDetails.startsWith("RESPONSE\n------\nRequest failed:")) {
+                runStatus?.failed = true
                 if (index + 1 < requests.size) {
                     output.append("Remaining requests were not run because the response was unavailable.\n")
                     progressHandler(output.toString())
@@ -584,6 +635,8 @@ class HttpRequestRunner(
         if (output.isNotEmpty()) output.append('\n')
         output.append("Execution cancelled. Remaining requests were not run.")
     }
+
+    private class RunStatus(var failed: Boolean = false)
 
     private data class AssertionSummaryEntry(
         val index: Int,

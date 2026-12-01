@@ -62,6 +62,29 @@ Use the **History** tab in the **HTTP Client** tool window to search records, in
 
 Choose **Tools | Cancel HTTP Request** to cancel the active request in the current project.
 
+## Run from the command line
+
+The CLI requires JDK 21. From the repository root, build the standalone distribution and check its options:
+
+```bash
+./gradlew :cli:installDist
+cli/build/install/cli/bin/cli --help
+```
+
+Create an `.http` file and, if needed, `http-client.env.json` as shown in [Try it with JSONPlaceholder](#try-it-with-jsonplaceholder). Then run it from the project root:
+
+```bash
+cli/build/install/cli/bin/cli jsonplaceholder.http --env live --project-root .
+```
+
+`--env` selects values from `http-client.env.json` and `http-client.private.env.json`; omit it to use only file and dynamic variables. `--project-root` is optional; it defaults to the current directory if the request file is inside it, otherwise to the request file's directory. For development without building the distribution, use:
+
+```bash
+./gradlew :cli:run --args='jsonplaceholder.http --env live --project-root .'
+```
+
+On Windows, use `cli\build\install\cli\bin\cli.bat` instead of the Unix script. Output is readable text. Exit code `0` means requests completed without preparation, transport, assertion, or response-handler failures; `1` means one of those failures occurred; `2` means invalid CLI arguments or an unreadable/missing file. HTTP error statuses alone do not fail a run unless an assertion checks them. The CLI uses the shared runner's 10-second connect, 30-second read, and 60-second total request timeouts. Sensitive-looking headers are redacted in output; credentials interpolated into URLs or bodies may still appear, so treat output as sensitive. Graceful signal cancellation and JSON output are not supported yet.
+
 ## Try it with JSONPlaceholder
 
 Create this project-root `http-client.env.json`:
@@ -329,7 +352,7 @@ Supported syntax is intentionally small:
 - An empty line separates headers from an inline text body.
 - **Code | Reformat Code** formats valid JSON (`application/json` or `+json`) and XML (`application/xml`, `text/xml`, or `+xml`) request bodies throughout the formatted range; Content-Type parameters are accepted. Invalid JSON/XML and unsupported content types are left unchanged. XML mixed content, namespaces, and CDATA are preserved. Indentation follows the HTTP file code style. The **Format HTTP Request Body** editor action formats only the body at the caret.
 - Configure OpenAPI completion with a project-root `http-client.openapi.json` file containing spec paths relative to the project root, for example `{"specs":["api/openapi.yaml","api/admin.json"]}`. Only local OpenAPI 3.x specs are read; missing, malformed, or unsupported specs are ignored. Local component references are resolved for operation parameters and request-body schemas; external references are ignored. Use **Tools | Generate HTTP Request From OpenAPI** or the editor context menu to choose an operation and insert a starter request with sample parameter values and a schema-derived body example.
-- `#` and `//` comment lines are accepted before a request or among its headers. Declarative response assertions use `# @assert` comments before the request line or among headers, before the blank line that starts a body. Supported checks are `status == 200` (also `!=`, `<`, `<=`, `>`, and `>=`), `header Content-Type contains application/json` (also `exists`, `==`, and `!=`), and `json $.items[0].id == 1` (also `!=` and `exists`). JSON equality values must be valid JSON literals; body selectors use the same simple selector syntax as response references. Header names are case-insensitive and values are compared case-sensitively. Assertion bodies are limited to 1 MiB. Malformed assertions block Run All before any request is sent. Assertion failures do not stop subsequent requests; each check is shown with its response and the final Run All summary lists failures. A future CLI should exit non-zero when any assertion fails; this plugin does not currently provide a CLI.
+- `#` and `//` comment lines are accepted before a request or among its headers. Declarative response assertions use `# @assert` comments before the request line or among headers, before the blank line that starts a body. Supported checks are `status == 200` (also `!=`, `<`, `<=`, `>`, and `>=`), `header Content-Type contains application/json` (also `exists`, `==`, and `!=`), and `json $.items[0].id == 1` (also `!=` and `exists`). JSON equality values must be valid JSON literals; body selectors use the same simple selector syntax as response references. Header names are case-insensitive and values are compared case-sensitively. Assertion bodies are limited to 1 MiB. Malformed assertions block Run All before any request is sent. Assertion failures do not stop subsequent requests; each check is shown with its response and the final Run All summary lists failures. The command-line runner returns a non-zero exit code if any assertion fails.
 - File variables use `@name = value` in a request-section preamble and `{{name}}` references in URLs, headers, bodies, and other variable values. They are file-scoped across requests. Named requests can expose earlier responses to later requests in **Run All**: use a simple identifier in the separator (for example, `### login`), then reference JSON values with `{{login.response.body.$.data.token}}` or headers with `{{login.response.headers.X-Auth-Token}}`. Body selectors support `$`, `.property` (letters, digits, underscores, or hyphens), and numeric array indexes such as `$.items[0].id`. References must target a uniquely named earlier request; missing selectors stop the dependent request. Place response references directly in request URLs, headers, or bodies; response references are not evaluated in `@` variable declarations. Response bodies over 1 MiB cannot be used for body references. Response references are not available when running a single request under the caret. Dynamic values use `{{$uuid}}` or `{{$random.uuid}}`, `{{$timestamp}}` (Unix seconds), `{{$isoTimestamp}}` (UTC ISO-8601), and `{{$randomInt}}` (0–1000 inclusive). `{{$random.integer(from, to)}}` and `{{$random.float(from, to)}}` use an inclusive lower and exclusive upper bound; each also supports no arguments, defaulting to 0–1000. `{{$random.alphabetic(length)}}`, `{{$random.alphanumeric(length)}}`, and `{{$random.hexadecimal(length)}}` require a length from 1 to 65,536; alphanumeric values may contain underscores. `{{$random.email}}` generates an address at `example.com`. Identical dynamic expressions reuse their generated value within one request; values are refreshed for each request execution. Invalid dynamic variable names or arguments block Run All before any request is sent.
 - Public `http-client.env.json` and private `http-client.private.env.json` files provide scalar values. The selected environment is remembered per request file; use **Tools | Select HTTP Environment** to switch it. The different-environment gutter option does not change the remembered environment. Only the environment name is stored, not its values. Private values override public values, and file variables override environment values. The closest matching file of each kind from the request directory up to the project root is used.
 

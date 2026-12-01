@@ -6,3 +6,4 @@ pluginManagement {
 }
 
 rootProject.name = "http-client-ij"
+include(":cli")

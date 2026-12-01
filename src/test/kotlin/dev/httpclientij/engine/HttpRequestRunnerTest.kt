@@ -61,6 +61,39 @@ class HttpRequestRunnerTest {
     }
 
     @Test
+    fun detailedExecutionReportsAssertionSuccessAndFailure() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val successful = runner.executeAllDetailed(
+                "# @assert status == 200\nGET http://127.0.0.1:${server.address.port}/",
+                null,
+                null,
+                null
+            ) {}
+            val failed = runner.executeAllDetailed(
+                "# @assert status == 201\nGET http://127.0.0.1:${server.address.port}/",
+                null,
+                null,
+                null
+            ) {}
+
+            assertTrue(successful.successful)
+            assertContains(successful.output, "PASS status == 200")
+            assertFalse(failed.successful)
+            assertContains(failed.output, "FAIL status == 201")
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun executesResponseHandlersBeforeNextRequestAndReportsLogsAndTests() {
         val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
         val receivedRequestBody = AtomicReference("")
