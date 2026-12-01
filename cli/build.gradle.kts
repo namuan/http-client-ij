@@ -40,5 +40,6 @@ application {
 }
 
 tasks.test {
+    dependsOn(tasks.installDist)
     useJUnitPlatform()
 }

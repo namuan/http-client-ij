@@ -95,7 +95,7 @@ Add `--format json` to emit a JSON object containing `successful`, `exitCode`, a
 cli/build/install/cli/bin/cli jsonplaceholder.http --env live --format json
 ```
 
-On Windows, use `cli\build\install\cli\bin\cli.bat` instead of the Unix script. Text is the default output format. Exit code `0` means requests completed without preparation, transport, assertion, or response-handler failures; `1` means one of those failures occurred; `2` means invalid CLI arguments or an unreadable/missing file. HTTP error statuses alone do not fail a run unless an assertion checks them. Sensitive-looking headers are redacted in output; credentials interpolated into URLs or bodies may still appear, so treat output as sensitive. Graceful signal cancellation is not supported yet.
+On Windows, use `cli\build\install\cli\bin\cli.bat` instead of the Unix script. Text is the default output format. Exit code `0` means requests completed without preparation, transport, assertion, or response-handler failures; `1` means one of those failures occurred; `2` means invalid CLI arguments or an unreadable/missing file. HTTP error statuses alone do not fail a run unless an assertion checks them. Sensitive-looking headers are redacted in output; credentials interpolated into URLs or bodies may still appear, so treat output as sensitive. On SIGINT or SIGTERM (Ctrl+C or process termination), the CLI cancels the active request, allows up to 10 seconds for the runner to finish, then exits.
 
 ## Try it with JSONPlaceholder
 

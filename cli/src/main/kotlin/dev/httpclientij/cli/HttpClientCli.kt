@@ -6,6 +6,8 @@ import dev.httpclientij.engine.HttpTransport
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 object HttpClientCli {
@@ -57,6 +59,7 @@ object HttpClientCli {
                 callTimeoutSeconds = arguments.callTimeoutSeconds
             )
         )
+        val shutdownHandler = CliShutdownHandler(runner)
         return try {
             val result = runner.executeAllDetailed(
                 source,
@@ -72,6 +75,7 @@ object HttpClientCli {
             emitResult(arguments.outputFormat, message, false, 1, output, error)
             1
         } finally {
+            shutdownHandler.close()
             runner.dispose()
         }
     }
@@ -196,6 +200,23 @@ object HttpClientCli {
 
     private data class CliOutput(val successful: Boolean, val exitCode: Int, val output: String)
 
+    private class CliShutdownHandler(runner: HttpRequestRunner) : AutoCloseable {
+        private val executionFinished = CountDownLatch(1)
+        private val hook = Thread({
+            runner.cancel()
+            runCatching { executionFinished.await(SHUTDOWN_GRACE_SECONDS, TimeUnit.SECONDS) }
+        }, "http-client-cli-shutdown")
+
+        init {
+            Runtime.getRuntime().addShutdownHook(hook)
+        }
+
+        override fun close() {
+            executionFinished.countDown()
+            runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+        }
+    }
+
     private enum class CliOutputFormat {
         TEXT,
         JSON
@@ -207,5 +228,6 @@ object HttpClientCli {
         data class Success(val arguments: CliArguments) : CliArgumentsResult
     }
 
+    private const val SHUTDOWN_GRACE_SECONDS = 10L
     private const val USAGE = "Usage: cli <file.http> [--env <name>] [--project-root <directory>] [--format <text|json>] [--connect-timeout-seconds <1..3600>] [--read-timeout-seconds <1..3600>] [--call-timeout-seconds <1..3600>]"
 }

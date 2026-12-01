@@ -6,7 +6,10 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.net.InetSocketAddress
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -77,6 +80,51 @@ class HttpClientCliTest {
             assertContains(failedJson.get("output").asString, "FAIL status == 201")
         } finally {
             server.stop(0)
+        }
+    }
+
+    @Test
+    fun shutdownSignalCancelsActiveRequestAndFlushesResult() {
+        assumeFalse(System.getProperty("os.name").startsWith("Windows"))
+        val requestReceived = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newSingleThreadExecutor()
+        server.executor = executor
+        server.createContext("/") { exchange ->
+            requestReceived.countDown()
+            runCatching { Thread.sleep(10_000) }
+            runCatching { exchange.sendResponseHeaders(200, -1) }
+            exchange.close()
+        }
+        server.start()
+        var process: Process? = null
+        try {
+            val file = tempDirectory.resolve("cancel.http")
+            file.toFile().writeText("GET http://127.0.0.1:${server.address.port}/")
+            val classesDirectory = Path.of(HttpClientCli::class.java.protectionDomain.codeSource.location.toURI())
+            val cliProjectDirectory = classesDirectory.parent.parent.parent.parent
+            val libraries = cliProjectDirectory.resolve("build/install/cli/lib/*")
+            val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+            val outputFile = tempDirectory.resolve("cli-output.txt")
+            val child = ProcessBuilder(
+                java,
+                "-cp",
+                libraries.toString(),
+                HttpClientCli::class.java.name,
+                file.toString()
+            ).redirectOutput(outputFile.toFile()).start()
+            process = child
+
+            assertTrue(requestReceived.await(10, TimeUnit.SECONDS))
+            child.destroy()
+            assertTrue(child.waitFor(15, TimeUnit.SECONDS))
+            assertTrue(child.exitValue() != 0)
+
+            assertContains(outputFile.toFile().readText(), "Request cancelled.")
+        } finally {
+            process?.destroyForcibly()
+            server.stop(0)
+            executor.shutdownNow()
         }
     }
 
