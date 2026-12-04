@@ -40,12 +40,22 @@ class HttpRequestRunner(
     private val activeSession = AtomicReference<Session?>()
     private val latestBodyFiles = AtomicReference<HttpLiveBodies?>()
     private val disposed = AtomicBoolean(false)
+    private val responseScriptGlobalState = HttpResponseScriptGlobalState()
 
     fun execute(requests: List<HttpRequest>, progressHandler: (String) -> Unit): String =
         withSession("Another request is running. Cancel it before starting a new request.") { session ->
-            when (val plan = planRequests(requests, emptyMap(), emptyMap())) {
+            when (val plan = planRequests(requests, emptyMap(), emptyMap(), responseScriptGlobalState.variables)) {
                 is RequestPlanResult.Failure -> plan.message
-                is RequestPlanResult.Success -> executeRequests(session, requests, emptyMap(), emptyMap(), plan.plan, progressHandler, true)
+                is RequestPlanResult.Success -> executeRequests(
+                    session,
+                    requests,
+                    emptyMap(),
+                    emptyMap(),
+                    plan.plan,
+                    progressHandler,
+                    true,
+                    responseScriptGlobalState = responseScriptGlobalState
+                )
             }
         }
 
@@ -77,20 +87,31 @@ class HttpRequestRunner(
                         is EnvironmentVariablesResult.Failure -> "Cannot run request\n${environment.message}"
                         is EnvironmentVariablesResult.Success -> {
                             val variables = (fileVariables as FileVariableParseResult.Success).variables
-                            when (val resolved = HttpVariableResolver.resolve(parsed.request, environment.variables, variables)) {
+                            when (val resolved = HttpVariableResolver.resolve(
+                                parsed.request,
+                                environment.variables,
+                                variables,
+                                globalVariables = responseScriptGlobalState.variables
+                            )) {
                                 is VariableResolutionResult.Failure -> "Cannot run request\n${resolved.message}"
                                 is VariableResolutionResult.Success -> {
-                                    val requests = listOf(resolved.request)
-                                    when (val plan = planRequests(requests, emptyMap(), emptyMap())) {
+                                    val requests = listOf(parsed.request)
+                                    when (val plan = planRequests(
+                                        listOf(resolved.request),
+                                        environment.variables,
+                                        variables,
+                                        responseScriptGlobalState.variables
+                                    )) {
                                         is RequestPlanResult.Failure -> "Cannot run request\n${plan.message.substringAfter('\n')}"
                                         is RequestPlanResult.Success -> executeRequests(
                                             session,
                                             requests,
-                                            emptyMap(),
-                                            emptyMap(),
+                                            environment.variables,
+                                            variables,
                                             plan.plan,
                                             progressHandler,
-                                            false
+                                            false,
+                                            responseScriptGlobalState = responseScriptGlobalState
                                         )
                                     }
                                 }
@@ -122,6 +143,7 @@ class HttpRequestRunner(
     ): HttpExecutionResult = withSession(
         HttpExecutionResult("Another request is running. Cancel it before starting a new request.", false)
     ) { session ->
+        responseScriptGlobalState.clear()
         val results = HttpRequestParser.parseAll(source)
         val failure = results.filterIsInstance<RequestParseResult.Failure>().firstOrNull()
         if (failure != null) {
@@ -156,7 +178,8 @@ class HttpRequestRunner(
                     plan.plan,
                     progressHandler,
                     true,
-                    status
+                    status,
+                    responseScriptGlobalState
                 )
                 HttpExecutionResult(output, !status.failed)
             }
@@ -192,7 +215,8 @@ class HttpRequestRunner(
     private fun planRequests(
         requests: List<HttpRequest>,
         environmentVariables: Map<String, String>,
-        fileVariables: Map<String, String>
+        fileVariables: Map<String, String>,
+        globalVariables: Map<String, String> = emptyMap()
     ): RequestPlanResult {
         val referencesByIndex = mutableListOf<List<HttpResponseVariableReference>>()
         for ((index, request) in requests.withIndex()) {
@@ -233,6 +257,7 @@ class HttpRequestRunner(
                 environmentVariables,
                 fileVariables,
                 responseValues,
+                globalVariables,
                 allowUnresolvedVariables = requests.take(index).any { it.responseHandler != null }
             )) {
                 is VariableResolutionResult.Failure -> return RequestPlanResult.Failure(
@@ -284,10 +309,10 @@ class HttpRequestRunner(
         plan: RequestPlan,
         progressHandler: (String) -> Unit,
         includeAssertionSummary: Boolean,
-        runStatus: RunStatus? = null
+        runStatus: RunStatus? = null,
+        responseScriptGlobalState: HttpResponseScriptGlobalState = this.responseScriptGlobalState
     ): String {
         val output = StringBuilder()
-        val responseScriptGlobalState = HttpResponseScriptGlobalState()
         val responseDataByName = mutableMapOf<String, HttpResponseVariableData>()
         val assertionSummary = mutableListOf<AssertionSummaryEntry>()
         fun finish(): String {

@@ -366,6 +366,47 @@ GET http://127.0.0.1:${server.address.port}/after-clear
     }
 
     @Test
+    fun sharesGlobalVariablesAcrossIndependentRequestsButRunAllStartsClear() {
+        val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
+        val receivedHeaders = Collections.synchronizedList(mutableListOf<String?>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            receivedPaths += exchange.requestURI.path
+            receivedHeaders += exchange.requestHeaders.getFirst("X-Session")
+            val body = """{"token":"saved-token"}""".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val runner = HttpRequestRunner()
+        try {
+            val source = """GET http://127.0.0.1:${server.address.port}/save
+
+> {%
+client.global.set("token", response.body.token);
+client.global.headers.set("X-Session", response.body.token);
+%}
+### independent
+GET http://127.0.0.1:${server.address.port}/use/{{token}}
+"""
+            val saveOutput = runner.executeAt(source, 0) {}
+            val independentOffset = source.indexOf("GET http://", source.indexOf("### independent"))
+            val useOutput = runner.executeAt(source, independentOffset) {}
+            val runAllOutput = runner.executeAll("GET http://127.0.0.1:${server.address.port}/all/{{token}}") {}
+
+            assertContains(saveOutput, "RESPONSE HANDLER")
+            assertContains(useOutput, "GET http://127.0.0.1:${server.address.port}/use/{{token}}")
+            assertContains(runAllOutput, "Unresolved variable: token")
+            assertEquals(listOf("/save", "/use/saved-token"), receivedPaths)
+            assertEquals(listOf(null, "saved-token"), receivedHeaders)
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun doesNotSendRequestWhenEarlierHandlerDidNotSetItsGlobalVariable() {
         val receivedPaths = Collections.synchronizedList(mutableListOf<String>())
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

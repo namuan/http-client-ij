@@ -267,6 +267,11 @@ data class HttpResponseScriptContentType(val mimeType: String?, val charset: Str
 class HttpResponseScriptGlobalState {
     internal val variables = linkedMapOf<String, String>()
     internal val headers = linkedMapOf<String, HttpHeader>()
+
+    internal fun clear() {
+        variables.clear()
+        headers.clear()
+    }
 }
 
 data class HttpResponseScriptTestResult(val name: String, val passed: Boolean, val message: String?)
