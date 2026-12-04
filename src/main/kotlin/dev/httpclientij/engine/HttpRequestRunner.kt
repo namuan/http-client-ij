@@ -470,7 +470,8 @@ class HttpRequestRunner(
                 runStatus?.failed = true
             }
             val result = formatExchange(requestDetails, responseDetails, responseAssertionResults, responseScriptResult)
-            if (appendResult(output, index, requests.size, request.name, result)) progressHandler(output.toString())
+            appendResult(output, index, requests.size, request.name, result)
+            progressHandler(output.toString())
             if (session.cancelled.get()) {
                 runStatus?.failed = true
                 appendCancellation(output)
