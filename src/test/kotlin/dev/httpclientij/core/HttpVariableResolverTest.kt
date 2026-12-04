@@ -43,6 +43,29 @@ Content-Type: application/json
     }
 
     @Test
+    fun resolvesWhitespaceAroundVariableNamesButRejectsWhitespaceInsideNames() {
+        val source = """@some-name = resolved
+GET https://example.test/{{ some-name }}?left={{some-name }}&right={{ some-name}}
+X-Value: {{ some-name }}
+
+{"value":"{{some-name }}"}
+"""
+        val variables = assertIs<FileVariableParseResult.Success>(HttpVariableResolver.parseFileVariables(source)).variables
+        val request = assertIs<RequestParseResult.Success>(HttpRequestParser.parseAt(source, source.indexOf("GET"))).request
+
+        val resolved = assertIs<VariableResolutionResult.Success>(
+            HttpVariableResolver.resolve(request, emptyMap(), variables)
+        ).request
+
+        assertEquals("https://example.test/resolved?left=resolved&right=resolved", resolved.url)
+        assertEquals("resolved", resolved.headers.single().value)
+        assertEquals("{\"value\":\"resolved\"}\n", resolved.body)
+
+        val invalid = request.copy(url = "https://example.test/{{some name}}")
+        assertIs<VariableResolutionResult.Failure>(HttpVariableResolver.resolve(invalid, emptyMap(), variables))
+    }
+
+    @Test
     fun resolvesDynamicVariablesOncePerRequestExecution() {
         val source = """@requestId = {{${'$'}uuid}}
 GET https://example.test/{{requestId}}

@@ -45,6 +45,7 @@ internal object HttpResponseVariableResolver {
     private val bodySelectorPattern = Regex("\\$(?:\\.[A-Za-z0-9_-]+|\\[[0-9]+\\])*")
 
     fun parse(expression: String): HttpResponseVariableReferenceResult {
+        val expression = expression.trim()
         val marker = ".response."
         val markerIndex = expression.indexOf(marker)
         if (markerIndex < 0) return HttpResponseVariableReferenceResult.NotReference

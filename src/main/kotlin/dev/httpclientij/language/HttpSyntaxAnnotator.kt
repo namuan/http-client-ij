@@ -221,8 +221,8 @@ class HttpSyntaxAnnotator : Annotator {
     private data class Line(val text: String, val start: Int, val end: Int)
 
     private companion object {
-        val requestLinePattern = Regex("""^([!#$%&'*+.^_`|~0-9A-Za-z-]+)[ \t]+(\S+)(?:[ \t]+(HTTP/1\.1))?$""")
+        val requestLinePattern = Regex("""^([!#$%&'*+.^_`|~0-9A-Za-z-]+)[ \t]+((?:[^\s{}]|\{\{[^{}]*}})+)(?:[ \t]+(HTTP/1\.1))?$""")
         val fileVariablePattern = Regex("""^[ \t]*@([A-Za-z0-9_.-]+)[ \t]*=[ \t]*(.*)$""")
-        val variableReferencePattern = Regex("""\{\{[^{}\s]+(?:}})?""")
+        val variableReferencePattern = Regex("""\{\{\s*[^{}\s]+(?:\s*}})?""")
     }
 }

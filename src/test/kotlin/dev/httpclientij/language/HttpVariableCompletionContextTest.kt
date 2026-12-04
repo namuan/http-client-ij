@@ -20,6 +20,20 @@ class HttpVariableCompletionContextTest {
     }
 
     @Test
+    fun detectsPaddedVariableNamesWithoutAllowingSpacesInsideNames() {
+        val source = "GET https://example.test/{{ foo"
+        val context = assertIs<HttpVariableCompletionContext>(
+            HttpVariableCompletionContextDetector.detect(source, source.length)
+        )
+
+        assertEquals("foo", context.prefix)
+        assertEquals(source.indexOf("foo"), context.replacementStart)
+
+        val invalid = "GET https://example.test/{{foo bar"
+        assertNull(HttpVariableCompletionContextDetector.detect(invalid, invalid.length))
+    }
+
+    @Test
     fun schedulesAutoPopupWhenAnOpeningVariableDelimiterIsCompleted() {
         val source = "GET https://example.test/{{"
 

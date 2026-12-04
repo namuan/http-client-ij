@@ -819,13 +819,13 @@ GET http://127.0.0.1:${server.address.port}/second
             val source = """### login
 GET http://127.0.0.1:${server.address.port}/login
 ### resource
-POST http://127.0.0.1:${server.address.port}/resource?token={{login.response.body.$.data.token}}
+POST http://127.0.0.1:${server.address.port}/resource?token={{ login.response.body.$.data.token }}
 Authorization: Bearer {{login.response.body.$.data.token}}
-X-Session: {{login.response.headers.X-Api-Token}}
-X-Resource-Id: {{login.response.body.$.data.items[0].id}}
+X-Session: {{login.response.headers.X-Api-Token }}
+X-Resource-Id: {{ login.response.body.$.data.items[0].id}}
 Content-Type: application/json
 
-{"accessToken":"{{login.response.body.$.data.token}}"}
+{"accessToken":"{{ login.response.body.$.data.token }}"}
 """
 
             val result = runner.executeAll(source) {}
@@ -840,7 +840,7 @@ Content-Type: application/json
             assertFalse(result.contains("Authorization: Bearer body-secret"))
             assertEquals(2, history.size)
             assertEquals(
-                """{"accessToken":"{{login.response.body.$.data.token}}"}""" + "\n",
+                """{"accessToken":"{{ login.response.body.$.data.token }}"}""" + "\n",
                 history[1].request.bodyPreview
             )
             assertFalse(history[1].request.bodyPreview.orEmpty().contains("body-secret"))

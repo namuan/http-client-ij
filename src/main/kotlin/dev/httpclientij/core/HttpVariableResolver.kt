@@ -107,11 +107,11 @@ object HttpVariableResolver {
         var cursor = 0
         for (match in placeholderPattern.findAll(value)) {
             output.append(value, cursor, match.range.first)
-            val name = match.groupValues[1]
+            val name = match.groupValues[1].trim()
             when (val responseReference = HttpResponseVariableResolver.parse(name)) {
                 is HttpResponseVariableReferenceResult.Failure -> throw ResolutionFailure(responseReference.message)
                 is HttpResponseVariableReferenceResult.Success -> {
-                    output.append(responseVariables[name] ?: throw ResolutionFailure("Unresolved response reference: {{$name}}"))
+                    output.append(responseVariables[responseReference.reference.expression] ?: throw ResolutionFailure("Unresolved response reference: {{$name}}"))
                 }
                 HttpResponseVariableReferenceResult.NotReference -> {
                     if (name.startsWith("$")) {

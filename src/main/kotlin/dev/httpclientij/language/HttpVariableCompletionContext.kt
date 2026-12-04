@@ -25,16 +25,20 @@ internal object HttpVariableCompletionContextDetector {
         if ((trimmedPrefix.startsWith('#') || trimmedPrefix.startsWith("//")) && !isInRequestBody(source, lineStart)) return null
         val opening = linePrefix.lastIndexOf("{{")
         if (opening < 0 || linePrefix.lastIndexOf("}}") > opening) return null
-        val prefix = linePrefix.substring(opening + 2)
-        val isDynamic = prefix.startsWith("$")
+        val rawPrefix = linePrefix.substring(opening + 2)
+        val leadingWhitespace = rawPrefix.takeWhile(Char::isWhitespace).length
+        val expressionPrefix = rawPrefix.trimStart()
+        val isDynamic = expressionPrefix.startsWith("$")
+        val prefix = if (isDynamic) expressionPrefix else expressionPrefix.trimEnd()
         val isValidPrefix = if (isDynamic) dynamicVariablePrefixPattern.matches(prefix) else variableNamePattern.matches(prefix)
         if (!isValidPrefix) return null
         val suffix = source.substring(offset, lineEnd)
-        if (suffix.isNotEmpty() && !suffix.startsWith("}}")) return null
+        val hasClosingDelimiter = suffix.trimStart().startsWith("}}")
+        if (suffix.isNotEmpty() && !hasClosingDelimiter && suffix.any { !it.isWhitespace() }) return null
         return HttpVariableCompletionContext(
             prefix = prefix,
-            replacementStart = lineStart + opening + 2,
-            appendClosingDelimiter = !suffix.startsWith("}}"),
+            replacementStart = lineStart + opening + 2 + leadingWhitespace,
+            appendClosingDelimiter = !hasClosingDelimiter,
             isDynamic = isDynamic
         )
     }
