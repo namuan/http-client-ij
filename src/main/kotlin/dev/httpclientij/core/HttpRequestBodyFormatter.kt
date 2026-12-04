@@ -212,9 +212,26 @@ object HttpRequestBodyFormatter {
         .replace("\n", "&#10;")
         .replace("\t", "&#9;")
 
-    private fun prettyPrintJson(source: String, indentUnit: String): String {
+    internal fun prettyPrintJson(source: String, indentUnit: String, maxOutputChars: Int = Int.MAX_VALUE): String {
         val reader = JsonReader(StringReader(source))
-        val output = StringWriter()
+        val output = object : StringWriter() {
+            override fun write(c: Int) {
+                check(buffer.length < maxOutputChars)
+                super.write(c)
+            }
+
+            override fun write(str: String) = write(str, 0, str.length)
+
+            override fun write(str: String, off: Int, len: Int) {
+                check(len <= maxOutputChars - buffer.length)
+                super.write(str, off, len)
+            }
+
+            override fun write(cbuf: CharArray, off: Int, len: Int) {
+                check(len <= maxOutputChars - buffer.length)
+                super.write(cbuf, off, len)
+            }
+        }
         val writer = JsonWriter(output).apply {
             setIndent(indentUnit)
             setSerializeNulls(true)

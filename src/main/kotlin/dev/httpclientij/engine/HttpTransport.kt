@@ -5,6 +5,7 @@ import dev.httpclientij.core.HttpRequest
 import dev.httpclientij.core.HttpResponseVariableData
 import okhttp3.Authenticator
 import okhttp3.Call
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -12,6 +13,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.net.ProxySelector
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -69,6 +72,15 @@ class HttpTransport(
         )
     }
 
+    internal fun formatLiveRequest(request: HttpRequest, snapshot: HttpHistoryRequest, bodies: HttpLiveBodies): String {
+        val body = request.body?.takeIf(String::isNotEmpty) ?: return formatRequest(snapshot)
+        val mediaType = request.headers.firstOrNull { it.name.equals("Content-Type", true) }?.value?.toMediaTypeOrNull()
+        val rendered = bodies.inline(body, mediaType) ?: bodies.file("Request", ".txt", body.length.toLong()) {
+            body.byteInputStream(mediaType?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
+        }
+        return formatRequest(snapshot.copy(bodyPreview = rendered, bodyTruncated = false))
+    }
+
     fun formatRequest(request: HttpRequest): String = formatRequest(requestSnapshot(request))
 
     fun formatRequest(request: HttpHistoryRequest): String = buildString {
@@ -117,6 +129,41 @@ class HttpTransport(
             (if (tooLarge) null else source.buffer.clone().readUtf8()) to tooLarge
         }.getOrElse { return HttpResponseVariableData(headers, null, false, true) }
         return HttpResponseVariableData(headers, capturedBody.first, capturedBody.second)
+    }
+
+    internal fun formatLiveResponse(response: Response, snapshot: HttpHistoryResponse, bodies: HttpLiveBodies): String {
+        val body = response.body ?: return formatResponse(snapshot)
+        if (snapshot.bodyPreview.isEmpty() && !snapshot.bodyTruncated) return formatResponse(snapshot)
+        val mediaType = body.contentType()
+        val source = body.source()
+        val encoded = response.header("Content-Encoding")?.equals("identity", ignoreCase = true) == false
+        val textMediaType = !encoded && (mediaType == null || mediaType.type == "text" || mediaType.subtype.let {
+            it == "json" || it.endsWith("+json") || it == "xml" || it.endsWith("+xml") ||
+                it == "javascript" || it == "x-www-form-urlencoded"
+        })
+        val display = try {
+            val inline = if (textMediaType && !source.request(bodies.inlineLimit.toLong() + 1L)) {
+                decodeText(source.buffer.snapshot().toByteArray(), mediaType)?.let { bodies.inline(it, mediaType) }
+            } else {
+                null
+            }
+            inline ?: bodies.file("Response", if (textMediaType) ".txt" else ".bin", body.contentLength()) {
+                source.inputStream()
+            }
+        } catch (_: java.io.IOException) {
+            "[Response body could not be read]"
+        }
+        return formatResponse(snapshot.copy(bodyPreview = display, bodyTruncated = false))
+    }
+
+    private fun decodeText(bytes: ByteArray, mediaType: MediaType?): String? {
+        val charset = mediaType?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+        val decoded = try {
+            charset.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            return null
+        }
+        return decoded.takeUnless { text -> text.any { it.isISOControl() && it !in "\t\n\r\u000c" } }
     }
 
     fun formatResponse(response: Response, elapsedMillis: Long): String =

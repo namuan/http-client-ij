@@ -21,6 +21,7 @@ import com.google.gson.JsonParser
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import java.io.InterruptedIOException
+import java.nio.file.Path
 import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -33,9 +34,12 @@ class HttpRequestRunner(
     private val transport: HttpTransport = HttpTransport(),
     private val environmentLoader: HttpEnvironmentLoader = HttpEnvironmentLoader(),
     private val historyRecorder: (HttpHistoryRecord) -> Unit = {},
-    private val responseScriptRuntime: HttpResponseScriptRuntime = HttpResponseScriptRuntime()
+    private val responseScriptRuntime: HttpResponseScriptRuntime = HttpResponseScriptRuntime(),
+    private val saveLiveBodyFiles: Boolean = false
 ) {
     private val activeSession = AtomicReference<Session?>()
+    private val latestBodyFiles = AtomicReference<HttpLiveBodies?>()
+    private val disposed = AtomicBoolean(false)
 
     fun execute(requests: List<HttpRequest>, progressHandler: (String) -> Unit): String =
         withSession("Another request is running. Cancel it before starting a new request.") { session ->
@@ -159,6 +163,8 @@ class HttpRequestRunner(
         }
     }
 
+    internal fun savedBodyDirectory(): Path? = latestBodyFiles.get()?.savedDirectory
+
     fun cancel() {
         activeSession.get()?.let { session ->
             session.cancelled.set(true)
@@ -167,7 +173,9 @@ class HttpRequestRunner(
     }
 
     fun dispose() {
+        disposed.set(true)
         cancel()
+        latestBodyFiles.getAndSet(null)?.close()
         transport.dispose()
     }
 
@@ -252,11 +260,16 @@ class HttpRequestRunner(
     }
 
     private fun <T> withSession(busyResult: T, operation: (Session) -> T): T {
-        val session = Session()
-        if (!activeSession.compareAndSet(null, session)) {
+        val session = Session(HttpLiveBodies(saveLiveBodyFiles))
+        if (disposed.get() || !activeSession.compareAndSet(null, session)) {
             return busyResult
         }
         return try {
+            latestBodyFiles.getAndSet(session.bodies)?.close()
+            if (disposed.get()) {
+                latestBodyFiles.getAndSet(null)?.close()
+                return busyResult
+            }
             operation(session)
         } finally {
             activeSession.compareAndSet(session, null)
@@ -374,7 +387,7 @@ class HttpRequestRunner(
                 else -> (HttpGraphQlRequestAdapter.prepare(request) as? HttpGraphQlPreparationResult.Prepared)?.request ?: request
             }
             val requestSnapshot = transport.requestSnapshot(displayRequest)
-            val requestDetails = transport.formatRequest(requestSnapshot)
+            val requestDetails = transport.formatLiveRequest(displayRequest, requestSnapshot, session.bodies)
             val call = runCatching { transport.newCall(transportRequest) }.getOrElse { failure ->
                 runStatus?.failed = true
                 val message = "Cannot prepare request: ${failure.javaClass.simpleName}"
@@ -391,6 +404,7 @@ class HttpRequestRunner(
             var capturedResponseData: Pair<String, HttpResponseVariableData>? = null
             var responseHandlerData: HttpResponseVariableData? = null
             var responseAssertionResults = emptyList<HttpResponseAssertionResult>()
+            var liveResponse: String? = null
             val response = try {
                 call.execute().use { result ->
                     val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
@@ -420,6 +434,7 @@ class HttpRequestRunner(
                     if (requestName != null && needsResponseData && plan.lastReferenceIndex[requestName]?.let { it > index } == true) {
                         capturedResponseData = requestName to responseData!!
                     }
+                    liveResponse = transport.formatLiveResponse(result, snapshot, session.bodies)
                     snapshot
                 }
             } catch (failure: Exception) {
@@ -435,7 +450,7 @@ class HttpRequestRunner(
                 session.activeCall.compareAndSet(call, null)
             }
             capturedResponseData?.let { (name, data) -> responseDataByName[name] = data }
-            val responseDetails = response?.let(transport::formatResponse)
+            val responseDetails = liveResponse
                 ?: "RESPONSE\n------\n${failureMessage.orEmpty()}"
             if (responseAssertionResults.any { !it.passed }) runStatus?.failed = true
             val responseScriptResult = request.responseHandler?.let { script ->
@@ -455,12 +470,8 @@ class HttpRequestRunner(
                 runStatus?.failed = true
             }
             val result = formatExchange(requestDetails, responseDetails, responseAssertionResults, responseScriptResult)
-            val withinOutputLimit = appendResult(output, index, requests.size, request.name, result)
+            appendResult(output, index, requests.size, request.name, result)
             progressHandler(output.toString())
-            if (!withinOutputLimit) {
-                runStatus?.failed = true
-                return finish()
-            }
             if (session.cancelled.get()) {
                 runStatus?.failed = true
                 appendCancellation(output)
@@ -600,19 +611,20 @@ class HttpRequestRunner(
     }
 
     private fun appendResult(output: StringBuilder, index: Int, total: Int, name: String?, result: String): Boolean {
+        if (output.length >= MAX_DISPLAY_LENGTH) return false
         val label = buildString {
             append("Request ").append(index + 1).append('/').append(total)
             if (name != null) append(" — ").append(name)
             append('\n')
         }
         val entry = "$label$result\n\n"
-        if (output.length + entry.length > MAX_OUTPUT_LENGTH) {
-            val remaining = (MAX_OUTPUT_LENGTH - output.length).coerceAtLeast(0)
-            output.append(entry.take(remaining))
-            output.append("\n[Run All output limit reached; remaining requests were not run.]")
-            return false
+        val remaining = MAX_DISPLAY_LENGTH - output.length
+        if (entry.length >= remaining) {
+            output.append(entry, 0, remaining)
+            output.append("\n[Live output limit reached; remaining requests will still run.]\n")
+        } else {
+            output.append(entry)
         }
-        output.append(entry)
         return true
     }
 
@@ -655,12 +667,12 @@ class HttpRequestRunner(
         data class Failure(val message: String) : RequestPlanResult
     }
 
-    private class Session {
+    private class Session(val bodies: HttpLiveBodies) {
         val cancelled = AtomicBoolean(false)
         val activeCall = AtomicReference<Call?>()
     }
 
     private companion object {
-        const val MAX_OUTPUT_LENGTH = 65_536
+        const val MAX_DISPLAY_LENGTH = 4 * 1024 * 1024
     }
 }

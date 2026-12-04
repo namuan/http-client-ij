@@ -18,7 +18,8 @@ class HttpExecutionService(private val project: Project) : Disposable {
             ideProxySelector = IdeProxySelector(),
             ideProxyAuthenticator = ideProxyAuthenticator()
         ),
-        historyRecorder = ::saveHistory
+        historyRecorder = ::saveHistory,
+        saveLiveBodyFiles = true
     )
     private val environmentLoader = HttpEnvironmentLoader()
 
@@ -71,6 +72,8 @@ class HttpExecutionService(private val project: Project) : Disposable {
             publish({ resultHandler(entries) })
         }
     }
+
+    internal fun savedBodyDirectory(): Path? = runner.savedBodyDirectory()
 
     fun cancel() {
         runner.cancel()
