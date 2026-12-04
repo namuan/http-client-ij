@@ -26,6 +26,7 @@ kotlin {
                 "dev/httpclientij/engine/HttpEnvironmentLoader.kt",
                 "dev/httpclientij/engine/HttpGraphQlRequestAdapter.kt",
                 "dev/httpclientij/engine/HttpHistoryRecord.kt",
+                "dev/httpclientij/engine/HttpLiveBodies.kt",
                 "dev/httpclientij/engine/HttpRequestRunner.kt",
                 "dev/httpclientij/engine/HttpResponseScriptRuntime.kt",
                 "dev/httpclientij/engine/HttpTransport.kt",

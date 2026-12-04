@@ -61,6 +61,113 @@ class HttpRequestRunnerTest {
     }
 
     @Test
+    fun formatsFullLiveBodiesAndKeepsHistoryPreviewsWithoutStoppingRunAll() {
+        val paths = Collections.synchronizedList(mutableListOf<String>())
+        val payload = "x".repeat(72_000)
+        val requestBody = """{"request":"${payload}request-tail","nullable":null}"""
+        val responseBody = """{"response":"${payload}response-tail","ok":true}"""
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            paths += exchange.requestURI.path
+            val input = exchange.requestBody.use { it.readAllBytes().decodeToString().trimEnd() }
+            val body = if (exchange.requestURI.path == "/first" && input == requestBody) responseBody else "done"
+            exchange.responseHeaders.add("Content-Type", if (body == "done") "text/plain" else "application/problem+json")
+            val bytes = body.toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        val history = mutableListOf<HttpHistoryRecord>()
+        val runner = HttpRequestRunner(historyRecorder = { history.add(it) })
+        server.start()
+        try {
+            val source = """
+                POST http://127.0.0.1:${server.address.port}/first
+                Content-Type: application/json
+                Authorization: Bearer private-test-value
+
+                $requestBody
+                ### next
+                GET http://127.0.0.1:${server.address.port}/second
+            """.trimIndent()
+            val result = runner.executeAllDetailed(source, null, null, null) {}
+
+            assertTrue(result.successful)
+            assertEquals(listOf("/first", "/second"), paths)
+            assertContains(result.output, "\n  \"request\": \"${payload}request-tail\"")
+            assertContains(result.output, "\n  \"nullable\": null")
+            assertContains(result.output, "\n  \"response\": \"${payload}response-tail\"")
+            assertContains(result.output, "Request 2/2")
+            assertContains(result.output, "Authorization: [REDACTED]")
+            assertFalse(result.output.contains("private-test-value"))
+            assertEquals(4096, history.first().request.bodyPreview?.length)
+            assertTrue(history.first().request.bodyTruncated)
+            assertEquals(4096, history.first().response?.bodyPreview?.length)
+            assertTrue(history.first().response?.bodyTruncated == true)
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun savesOversizedAndBinaryBodiesAndRemovesTemporaryFilesAfterNextRun() {
+        val large = ("payload".repeat(45_000) + "tail").toByteArray()
+        val binary = byteArrayOf(0, 10, -1, 27, -128, 1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.requestBody.use { it.transferTo(java.io.OutputStream.nullOutputStream()) }
+            val isBinary = exchange.requestURI.path == "/binary"
+            val bytes = if (isBinary) binary else large
+            exchange.responseHeaders.add("Content-Type", if (isBinary) "application/octet-stream" else "text/plain")
+            exchange.sendResponseHeaders(200, 0) // Exercise streaming with an unknown content length.
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        val runner = HttpRequestRunner(saveLiveBodyFiles = true)
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val source = "POST $base/large\nContent-Type: text/plain\n\n${large.decodeToString()}\n### next\nGET $base/binary"
+            val result = runner.executeAllDetailed(source, null, null, null) {}
+            val files = Regex("(?m)^\\[(?:Request|Response) body saved to: (.+)]$").findAll(result.output)
+                .map { Path.of(it.groupValues[1]) }.toList()
+
+            assertTrue(result.successful)
+            assertEquals(3, files.size)
+            assertEquals(large.decodeToString(), Files.readString(files[0]).trimEnd())
+            assertTrue(large.contentEquals(Files.readAllBytes(files[1])))
+            assertTrue(binary.contentEquals(Files.readAllBytes(files[2])))
+
+            val next = "GET $base/binary"
+            val nextOutput = runner.executeAt(next, 0) {}
+            assertContains(nextOutput, "Response body saved to:")
+            assertTrue(files.none { Files.exists(it) })
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun preservesMalformedJsonAndDecodesDeclaredResponseCharset() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.responseHeaders.add("Content-Type", "application/json; charset=iso-8859-1")
+            val bytes = "{incomplete café".toByteArray(Charsets.ISO_8859_1)
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        val runner = HttpRequestRunner()
+        server.start()
+        try {
+            val result = runner.executeAt("GET http://127.0.0.1:${server.address.port}/", 0) {}
+            assertContains(result, "{incomplete café")
+        } finally {
+            runner.dispose()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun detailedExecutionReportsAssertionSuccessAndFailure() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->

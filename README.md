@@ -50,7 +50,9 @@ Choose **Tools | Run All HTTP Requests in File**. The plugin validates file synt
 
 ### View results
 
-Results appear in the **HTTP Client** tool window. Each request is grouped with its response status, headers, and body preview. Credential-like request and response headers are redacted. Request-body output is limited to 4096 characters, and response-derived values are withheld from dependent request details.
+Results appear in the **HTTP Client** tool window. Each request is grouped with its response status, headers, and live bodies. JSON bodies are indented when valid; other text is shown unchanged. Credential-like headers are redacted, and response-derived values are withheld from dependent request details.
+
+The tool window shows complete text bodies inline when they fit the display budget (256 KiB per response body, 256K characters per request body, and 1M characters of inline body text per run). For larger or binary bodies, use **Open Body Files Folder** or the displayed path to access the complete payload in a private temporary folder, up to 64 MiB of body files per run. Open or copy the file before starting another run or closing the project. The text console also caps cumulative output at 4M characters. Reaching a display or file size limit does not skip subsequent requests. Saved history still keeps only the original 4,096-character request preview and 4,096-byte response preview. Treat live output, temporary files, and history as sensitive.
 
 ### View request history
 
@@ -94,6 +96,8 @@ Add `--format json` to emit a JSON object containing `successful`, `exitCode`, a
 ```bash
 cli/build/install/cli/bin/cli jsonplaceholder.http --env live --format json
 ```
+
+In the CLI, text bodies are shown inline within the same display budget. Larger or binary bodies are reported as not displayed; the CLI does not create temporary body files.
 
 On Windows, use `cli\build\install\cli\bin\cli.bat` instead of the Unix script. Text is the default output format. Exit code `0` means requests completed without preparation, transport, assertion, or response-handler failures; `1` means one of those failures occurred; `2` means invalid CLI arguments or an unreadable/missing file. HTTP error statuses alone do not fail a run unless an assertion checks them. Sensitive-looking headers are redacted in output; credentials interpolated into URLs or bodies may still appear, so treat output as sensitive. On SIGINT or SIGTERM (Ctrl+C or process termination), the CLI cancels the active request, allows up to 10 seconds for the runner to finish, then exits.
 
